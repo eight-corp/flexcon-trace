@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, FileUp, Filter, FilterX, Pencil, Plus, Printer, Save, Trash2, X } from 'lucide-react'
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
@@ -11,6 +12,9 @@ import { INSPECTION_DOCUMENT_NAMES, InspectionPrintStatus, type InspectionDocume
 import { InspectionDocumentDialog } from './InspectionDocumentDialog'
 
 const PRINT_COLUMNS: InspectionDocument[] = ['grading_notice', 'inspection_ledger']
+const LIST_PRINT_COLUMNS = AUTHORIZATION_COLUMNS.flatMap((column): Array<
+  { key: AuthorizationColumn; label: string } | { key: InspectionDocument; label: string; document: true }
+> => column.key === 'farming_plan' ? [column, ...PRINT_COLUMNS.map((key) => ({ key, label: INSPECTION_DOCUMENT_NAMES[key], document: true as const }))] : [column])
 
 type Props = {
   workerId: string
@@ -629,6 +633,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       <div className="page-heading"><p>登録済みの委任状情報を確認・更新します。</p></div>
 
       <div className="authorization-actions-row">
+        <button className="secondary-button" type="button" disabled={filtered.length === 0} onClick={() => window.print()}><Printer size={16} aria-hidden="true" />一覧をA4印刷</button>
         <button className={onlyWithInspection ? "primary-button" : "secondary-button"} type="button" aria-pressed={onlyWithInspection} disabled={!inspectionTargetAuthorizationIds && !onlyWithInspection} onClick={toggleInspectionFilter}><Filter size={16} />検査記録ありのみ</button>
         <button className="secondary-button" type="button" title="一覧の絞り込みをクリア" disabled={!hasColumnFilters} onClick={() => onListStateChange((current) => ({ ...current, columnFilters: {}, textFilters: {} }))}><FilterX size={16} />絞り込み解除</button>
         {isAdmin && <input
@@ -757,6 +762,19 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         </table>
         {filtered.length === 0 && <div className="empty-state">委任状情報がありません</div>}
       </div>
+      {createPortal(<section className="authorization-print-sheet" aria-label="委任状一覧の印刷用紙">
+        <h1>委任状一覧</h1>
+        <p>{filtered.length.toLocaleString()}件</p>
+        <table>
+          <colgroup>{LIST_PRINT_COLUMNS.map(({ key }) => <col key={key} className={key} />)}</colgroup>
+          <thead><tr>{LIST_PRINT_COLUMNS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
+          <tbody>{filtered.map((record) => <tr key={record.id}>
+            {LIST_PRINT_COLUMNS.map((column) => <td key={column.key}>{'document' in column
+              ? <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[column.key] ?? 0 : printCounts} />
+              : authorizationColumnValue(record, column.key, inspectionTargetAuthorizationIds)}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </section>, document.body)}
 
       {modalOpen && (
         <div className="modal-backdrop authorization-edit-backdrop" role="presentation">

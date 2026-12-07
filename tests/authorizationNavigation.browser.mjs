@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { PDFDocument } from 'pdf-lib'
 
 const root = path.resolve('dist')
 const records = Array.from({ length: 160 }, (_, index) => {
@@ -31,7 +32,11 @@ try {
     const registrationIds = new Set([records[2].id])
     let deletionCalls = 0
     try {
-      await context.addInitScript(() => localStorage.setItem('business.session.v1', 'mock-session'))
+      await context.addInitScript(() => {
+        localStorage.setItem('business.session.v1', 'mock-session')
+        window.printCalls = 0
+        window.print = () => { window.printCalls++ }
+      })
       await context.route('**/*', route => route.abort())
       await context.route('https://authorization.test/**', route => {
         const pathname = new URL(route.request().url()).pathname
@@ -110,6 +115,14 @@ try {
       await numberSort.click()
       assert.deepEqual(await numbers(), expectedNumbers)
       assert.equal(await inspectionFilter.getAttribute('aria-pressed'), 'true')
+      const printSheet = page.locator('.authorization-print-sheet')
+      assert.equal(await printSheet.isVisible(), false)
+      assert.deepEqual(await printSheet.locator('tbody td:first-child').allTextContents(), expectedNumbers)
+      assert.equal(await printSheet.locator('thead th').count(), 14)
+      assert.equal(await printSheet.getByText('操作', { exact: true }).count(), 0)
+      assert.equal(await printSheet.locator('input, button').count(), 0)
+      await page.getByRole('button', { name: '一覧をA4印刷', exact: true }).click()
+      assert.equal(await page.evaluate(() => window.printCalls), 1)
 
       const roundTrip = async () => {
         const cell = dataRows.nth(25).locator('.authorization-name')
@@ -194,6 +207,18 @@ try {
       await deleteButton(7).click()
       await page.getByRole('alert').filter({ hasText: '通信エラー' }).waitFor()
       assert.equal(await dataRows.count(), records.length - 1)
+      await page.emulateMedia({ media: "print" })
+      assert.equal(await printSheet.isVisible(), true)
+      assert.equal(await table.isVisible(), false)
+      assert.equal(await printSheet.locator('thead').evaluate(el => getComputedStyle(el).display), 'table-header-group')
+      assert.equal(await printSheet.locator('tbody tr').count(), records.length - 1)
+      const pdf = await PDFDocument.load(await page.pdf({ preferCSSPageSize: true }))
+      assert.ok(pdf.getPageCount() > 1)
+      for (const pdfPage of pdf.getPages()) {
+        const { width, height } = pdfPage.getSize()
+        assert.ok(Math.abs(width - 841.89) < 2 && Math.abs(height - 595.28) < 2, "Each page is A4 landscape")
+      }
+      await page.emulateMedia({ media: "screen" })
       assert.deepEqual(errors, [])
       if (process.env.QA_ARTIFACTS) {
         fs.mkdirSync(process.env.QA_ARTIFACTS, { recursive: true })
