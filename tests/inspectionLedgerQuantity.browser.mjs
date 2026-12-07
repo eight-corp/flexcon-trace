@@ -63,7 +63,11 @@ try {
           body = printCounts
         }
         else if (route.request().method() !== 'GET') mutations.push(resource)
-        else body = data[resource] || []
+        else {
+          body = data[resource] || []
+          const authorizationId = new URL(route.request().url()).searchParams.get('authorization_id')
+          if (authorizationId?.startsWith('eq.')) body = body.filter(row => row.authorization_id === authorizationId.slice(3))
+        }
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
       })
       const page = await context.newPage()
@@ -76,9 +80,10 @@ try {
       const listStatus = page.locator('.authorization-data-row').first().locator('.authorization-print-column')
       await listStatus.nth(0).getByText('未印刷', { exact: true }).waitFor()
       await listStatus.nth(1).getByText('未印刷', { exact: true }).waitFor()
-      await page.locator('.authorization-data-row').first().click()
-      await page.locator('.producer-inspection-page').waitFor()
-      await page.getByRole('button', { name: '検査請求者別検査台帳 未印刷' }).click()
+      await listStatus.nth(1).getByRole('button', { name: /検査請求者別検査台帳を印刷/ }).click()
+      const ledgerDialog = page.getByRole('dialog', { name: '検査請求者別検査台帳', exact: true })
+      await ledgerDialog.getByRole('link', { name: 'PDFを開いて印刷' }).waitFor()
+      assert.equal(await page.locator('.producer-inspection-page').count(), 0)
       await page.waitForFunction(() => !!window.ledgerPdf)
       const draws = await page.evaluate(() => window.ledgerDraws)
       const rows = draws.filter(d => d.text.endsWith('kg')).map(weight => ({
@@ -98,17 +103,20 @@ try {
       assert.equal(pdf.getPageCount(), 1)
       assert.deepEqual(mutations, [], 'Ledger generation must not modify inspection records or defaults')
       assert.deepEqual(printCounts, {}, 'PDF generation alone must not set print status')
-      await page.getByRole('button', { name: '印刷完了', exact: true }).click()
-      await page.getByRole('button', { name: '検査請求者別検査台帳 印刷済み（1回）' }).waitFor()
-      await page.getByRole('button', { name: '格付結果通知票 未印刷' }).click()
-      await page.getByRole('dialog', { name: '格付結果通知票', exact: true }).getByRole('button', { name: '印刷完了', exact: true }).click()
-      await page.getByRole('button', { name: '格付結果通知票 印刷済み（1回）' }).waitFor()
-      await page.getByRole('button', { name: '委任状一覧へ戻る' }).click()
-      await listStatus.nth(0).getByText('印刷済み（1回）', { exact: true }).waitFor()
+      await ledgerDialog.getByRole('button', { name: '印刷完了', exact: true }).click()
       await listStatus.nth(1).getByText('印刷済み（1回）', { exact: true }).waitFor()
-      await page.locator('.authorization-data-row').first().click()
-      await page.getByRole('button', { name: '検査請求者別検査台帳 印刷済み（1回）' }).waitFor()
-      await page.getByRole('button', { name: '格付結果通知票 印刷済み（1回）' }).waitFor()
+      await listStatus.nth(0).getByRole('button', { name: /格付結果通知票を印刷/ }).click()
+      const gradingDialog = page.getByRole('dialog', { name: '格付結果通知票', exact: true })
+      await gradingDialog.getByRole('link', { name: 'PDFを開いて印刷' }).waitFor()
+      await gradingDialog.getByRole('button', { name: '閉じる', exact: true }).click()
+      await listStatus.nth(0).getByText('未印刷', { exact: true }).waitFor()
+      await listStatus.nth(0).getByRole('button', { name: /格付結果通知票を印刷/ }).click()
+      await gradingDialog.getByRole('button', { name: '印刷完了', exact: true }).click()
+      await listStatus.nth(0).getByText('印刷済み（1回）', { exact: true }).waitFor()
+      await page.locator('.authorization-data-row').first().locator('.authorization-name').click()
+      await page.locator('.producer-inspection-page').waitFor()
+      assert.equal(await page.getByRole('button', { name: /検査請求者別検査台帳|格付結果通知票/ }).count(), 0)
+      await page.locator('.producer-inspection-actions').getByText('印刷済み（1回）', { exact: true }).nth(1).waitFor()
       assert.deepEqual(printCounts, { inspection_ledger: 1, grading_notice: 1 })
       assert.deepEqual(errors, [])
       if (artifacts) {

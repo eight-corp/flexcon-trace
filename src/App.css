@@ -628,6 +628,15 @@
 .authorization-table th:nth-child(14) { width: 160px; }
 .authorization-table th.authorization-register-header { width: 90px; }
 .authorization-table .authorization-print-column { width: 150px; text-align: center; }
+.authorization-table .authorization-print-action { padding: 0; }
+.authorization-print-action button { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 38px; padding: 4px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.authorization-print-action button:hover, .authorization-print-action button:focus-visible { background: #e7f2eb; }
+.registration-modal.inspection-print-dialog { width: min(980px, calc(100% - 16px)); margin: auto; border: 0; }
+.inspection-print-dialog:not([open]) { display: none; }
+.inspection-print-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+.inspection-print-controls .modal-actions { flex-wrap: wrap; margin: 8px 0; }
+.inspection-print-controls a { text-decoration: none; }
+.inspection-print-preview { width: 100%; height: 56dvh; min-height: 240px; flex: none; border: 1px solid var(--line); }
 .authorization-table thead { position: sticky; top: 0; z-index: 5; }
 .authorization-table th { position: relative; z-index: 1; background: #eef2ee; box-shadow: 0 2px 0 #c8cec9; color: #3d4840; font-weight: 700; }
 .authorization-table tbody tr { height: 36px; cursor: default; }
@@ -852,7 +861,7 @@
 .producer-inspection-heading h1 { margin: 0; }
 .producer-inspection-heading p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
 .producer-inspection-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; justify-self: end; gap: 8px; }
-.inspection-document-button { flex-wrap: wrap; }
+.inspection-document-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inspection-document-status { display: inline-flex; align-items: center; gap: 4px; border-radius: 5px; padding: 3px 7px; font-size: .8rem; font-weight: 700; line-height: 1.3; white-space: nowrap; }
 .inspection-document-status.printed { background: #d9f1e2; color: #145732; }
 .inspection-document-status.unprinted { background: #ffead1; color: #7e3600; }
@@ -1251,7 +1260,6 @@ table thead th { text-align: center !important; }
   .inspection-weight-form { grid-template-columns: 1fr; }
   .producer-inspection-heading { grid-template-columns: 42px minmax(0, 1fr); }
   .producer-inspection-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr; width: 100%; justify-self: stretch; }
-  .producer-inspection-actions > button { width: 100%; }
   .inspection-group-add { grid-template-columns: 1fr; }
   .inspection-detail-section .section-title { align-items: stretch; flex-direction: column; }
   .inspection-detail-section .section-title .button-row > * { flex: 1; }

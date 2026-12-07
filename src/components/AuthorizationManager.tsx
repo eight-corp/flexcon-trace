@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
-import { ArrowDown, ArrowUp, FileUp, FilterX, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, FileUp, FilterX, Pencil, Plus, Printer, Save, Trash2, X } from 'lucide-react'
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
 import { authorizationAddError, sameAuthorizationPerson } from '../lib/authorizationValidation'
@@ -8,6 +8,7 @@ import type { AuthorizationRecord } from '../types'
 import { ToggleSwitch } from './ToggleSwitch'
 import { TableColumnFilter } from './TableColumnFilter'
 import { INSPECTION_DOCUMENT_NAMES, InspectionPrintStatus, type InspectionDocument, type InspectionPrintCounts } from './InspectionPrintStatus'
+import { InspectionDocumentDialog } from './InspectionDocumentDialog'
 
 const PRINT_COLUMNS: InspectionDocument[] = ['grading_notice', 'inspection_ledger']
 
@@ -183,6 +184,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const [notice, setNotice] = useState<Notice>(null)
   const [version, setVersion] = useState(0)
   const [printCounts, setPrintCounts] = useState<Record<string, InspectionPrintCounts> | null | undefined>(null)
+  const [printTarget, setPrintTarget] = useState<{ record: AuthorizationRecord; kind: InspectionDocument } | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
@@ -665,8 +667,12 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                     onChange={() => void toggleInlineFlag(record, 'farming_plan')}
                   />
                 </td>
-                {PRINT_COLUMNS.map((kind) => <td key={kind} className="authorization-print-column">
-                  <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[kind] ?? 0 : printCounts} />
+                {PRINT_COLUMNS.map((kind) => <td key={kind} className="authorization-print-column authorization-print-action">
+                  <button type="button" aria-label={`委任状№${record.authorization_no} ${INSPECTION_DOCUMENT_NAMES[kind]}を印刷`}
+                    onClick={(event) => { event.stopPropagation(); setPrintTarget({ record, kind }) }}>
+                    <Printer size={14} aria-hidden="true" />
+                    <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[kind] ?? 0 : printCounts} />
+                  </button>
                 </td>)}
                 <td>{record.address ?? ''}</td>
                 <td>{record.prefecture ?? ''}</td>
@@ -811,6 +817,16 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         </div>
       )}
 
+      {printTarget && <InspectionDocumentDialog
+        authorization={printTarget.record}
+        kind={printTarget.kind}
+        workerId={workerId}
+        onClose={() => setPrintTarget(null)}
+        onPrinted={(counts) => {
+          setPrintCounts((current) => ({ ...current, [printTarget.record.id]: counts }))
+          setNotice({ type: 'success', text: `${INSPECTION_DOCUMENT_NAMES[printTarget.kind]}の印刷を記録しました。` })
+        }}
+      />}
       {notice?.type === 'success' && (
         <div className="notice operation-log success" role="status" aria-live="polite">
           {notice.text}

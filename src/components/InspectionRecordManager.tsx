@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, ChevronDown, CircleAlert, CircleCheck, ClipboardList, ExternalLink, FileText, FilterX, List, Plus, Printer, Save, TableRowsSplit, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, ChevronDown, CircleAlert, CircleCheck, ExternalLink, FileText, FilterX, List, Plus, Printer, Save, TableRowsSplit, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { loadAllRows } from '../lib/loadAllRows'
 import { useReportingPeriod } from '../lib/reportingPeriodContext'
 import { inspectionReportingDate, matchesReportingPeriod } from '../lib/reportingPeriod'
-import { formatDisplayDate, formatJapaneseDateForFilename, type CalendarMode } from '../lib/japaneseEra'
+import { formatDisplayDate, type CalendarMode } from '../lib/japaneseEra'
 import { useCalendarMode } from '../lib/calendarMode'
 import { matchesFilterText } from '../lib/tableFilters'
 import { JapaneseDateInput, JapaneseFiscalYearInput } from './JapaneseDateInput'
@@ -14,6 +14,7 @@ import { TableColumnFilter } from './TableColumnFilter'
 import { ToggleSwitch } from './ToggleSwitch'
 import { formatPrefectureName } from '../lib/prefecture'
 import { selectedInspectionGrade } from '../lib/inspectionGrade'
+import { incompleteInspectionFields, isGradeAllowedForBrand, isInspectionResultComplete } from '../lib/inspectionResult'
 import { findWarehouseForInspectionLocation } from '../lib/inspectionWarehouse'
 import { navigateInspectionField } from '../lib/inspectionFieldNavigation'
 import { groupInspectionSummaryRecords, inspectionSummaryKindLabel, type InspectionSummaryKind } from '../lib/inspectionSummaryGroups'
@@ -93,10 +94,6 @@ type GeneratedCertificate = {
   previouslyPrintedCount: number
 }
 type CertificateKind = 'standard' | 'bulk'
-type GradingNoticeFailure = {
-  summary: string
-  reasons: string[]
-}
 type InspectionDetailRow = {
   id: string
   registrationId: string
@@ -217,72 +214,6 @@ function flexconRecordKind(item: FlexconInspection, weights: Record<InspectionWe
   if (item.record_kind === 'standard' || item.record_kind === 'bulk') return item.record_kind
   const standardWeight = isFeedRiceBrand(item.brand ?? '') ? weights.feed_rice : weights.branded_rice
   return item.quantity_kg === standardWeight ? 'standard' : 'bulk'
-}
-function isGradeAllowedForBrand(brand: string, grade: string) {
-  if (!grade) return true
-  const selectedGrade = selectedInspectionGrade(grade)
-  return Boolean(selectedGrade) && (isFeedRiceBrand(brand) ? selectedGrade === '合格' : selectedGrade !== '合格')
-}
-function isInspectionResultComplete(item: FlexconInspection | PaperBagInspection) {
-  const grade = selectedInspectionGrade(item.grade)
-  const reasonOptional = grade === '1等' || grade === '合格'
-  const quantity = 'quantity_kg' in item ? item.quantity_kg : item.bag_count
-  return item.fiscal_year > 0
-    && Boolean(item.purchase_date)
-    && Boolean(item.inspection_date)
-    && Boolean(item.inspector_name?.trim())
-    && Boolean(item.inspection_location?.trim())
-    && Boolean(item.brand?.trim())
-    && quantity > 0
-    && item.moisture !== null
-    && Boolean(grade)
-    && isGradeAllowedForBrand(item.brand ?? '', grade)
-    && (reasonOptional || Boolean(item.reason?.trim()))
-}
-function incompleteInspectionFields(item: FlexconInspection | PaperBagInspection) {
-  const fields: string[] = []
-  const grade = selectedInspectionGrade(item.grade)
-  const quantity = 'quantity_kg' in item ? item.quantity_kg : item.bag_count
-  if (item.fiscal_year <= 0) fields.push('年度')
-  if (!item.purchase_date) fields.push('仕入日')
-  if (!item.inspection_date) fields.push('検査日')
-  if (!item.inspector_name?.trim()) fields.push('検査員')
-  if (!item.inspection_location?.trim()) fields.push('検査場所')
-  if (!item.brand?.trim()) fields.push('銘柄')
-  if (quantity <= 0) fields.push('数量')
-  if (item.moisture === null) fields.push('水分')
-  if (!grade) {
-    fields.push('等級')
-  } else if (!isGradeAllowedForBrand(item.brand ?? '', grade)) {
-    fields.push('銘柄に対応する等級')
-  }
-  if (grade && grade !== '1等' && grade !== '合格' && !item.reason?.trim()) fields.push('理由')
-  return fields
-}
-function gradingNoticeFailureFor(items: Array<FlexconInspection | PaperBagInspection>): GradingNoticeFailure {
-  if (items.length === 0) {
-    return {
-      summary: '格付結果通知票の対象となる検査記録がありません。',
-      reasons: ['フレコンまたは紙袋を登録してください。'],
-    }
-  }
-  const missingCounts = new Map<string, number>()
-  items.forEach((item) => incompleteInspectionFields(item).forEach((field) => (
-    missingCounts.set(field, (missingCounts.get(field) ?? 0) + 1)
-  )))
-  return {
-    summary: '検査完了と判定できる行がないため、格付結果通知票を作成できません。',
-    reasons: missingCounts.size > 0
-      ? [...missingCounts].map(([field, count]) => `${field}：未完了 ${count}行`)
-      : ['検査記録の入力内容を確認してください。'],
-  }
-}
-function inspectionLedgerFailureFor(items: Array<FlexconInspection | PaperBagInspection>): GradingNoticeFailure {
-  const failure = gradingNoticeFailureFor(items)
-  return {
-    summary: failure.summary.replaceAll('格付結果通知票', '検査請求者別検査台帳'),
-    reasons: failure.reasons,
-  }
 }
 function joinDistinct(values: Array<string | null | undefined>, formatter: (value: string) => string = (value) => value) {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)).map(formatter))].join('、')
@@ -411,13 +342,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const [certificateBusy, setCertificateBusy] = useState(false)
   const [certificateError, setCertificateError] = useState('')
   const [generatedCertificate, setGeneratedCertificate] = useState<GeneratedCertificate | null>(null)
-  const [gradingNoticeBusy, setGradingNoticeBusy] = useState(false)
   const [documentPrintStatus, setDocumentPrintStatus] = useState<{ authorizationId: string; counts?: InspectionPrintCounts } | null>(null)
-  const [generatedDocument, setGeneratedDocument] = useState<{ authorizationId: string; kind: InspectionDocument; url: string; pageCount: number } | null>(null)
-  const [documentPrintBusy, setDocumentPrintBusy] = useState(false)
-  const [documentPrintError, setDocumentPrintError] = useState('')
-  const [gradingNoticeFailure, setGradingNoticeFailure] = useState<GradingNoticeFailure | null>(null)
-
   useEffect(() => {
     if (!readOnly || !selectedAuthorizationId) return
     let cancelled = false
@@ -432,8 +357,6 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     void loadPrintStatus()
     return () => { cancelled = true }
   }, [readOnly, selectedAuthorizationId, workerId, version])
-  const [inspectionLedgerBusy, setInspectionLedgerBusy] = useState(false)
-  const [inspectionLedgerFailure, setInspectionLedgerFailure] = useState<GradingNoticeFailure | null>(null)
   const detailDraftsRef = useRef<Record<string, InlineDetailDraft>>({})
   const detailDraftRevisions = useRef(new Map<string, number>())
   const detailSaveTimers = useRef(new Map<string, number>())
@@ -1335,189 +1258,6 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     closeCertificateDialog()
   }
 
-  const createInspectionLedgerPdf = async () => {
-    if (!selectedAuthorization || inspectionLedgerBusy) return
-    setInspectionLedgerFailure(null)
-    const targetFlexcons = selectedFlexcons.filter(isInspectionResultComplete)
-    const targetPaperBags = selectedPaperBags.filter(isInspectionResultComplete)
-    if (targetFlexcons.length === 0 && targetPaperBags.length === 0) {
-      setInspectionLedgerFailure(inspectionLedgerFailureFor([...selectedFlexcons, ...selectedPaperBags]))
-      return
-    }
-
-    const pdfWindow = window.open('', '_blank')
-    if (pdfWindow) {
-      pdfWindow.document.title = '検査請求者別検査台帳を作成中'
-      pdfWindow.document.body.textContent = '検査請求者別検査台帳PDFを作成しています...'
-    }
-    setInspectionLedgerBusy(true)
-    setNotice(null)
-    try {
-      const { generateInspectionLedgerPdf } = await import('../lib/inspectionLedgerPdf')
-      const commonRecord = (item: FlexconInspection | PaperBagInspection) => ({
-        fiscalYear: item.fiscal_year,
-        purchaseDate: item.purchase_date,
-        inspectionDate: item.inspection_date ?? '',
-        inspectorName: item.inspector_name ?? '',
-        inspectionLocation: item.inspection_location ?? '',
-        origin: selectedAuthorization.prefecture ?? '',
-        brand: item.brand ?? '',
-        grade: item.grade ?? '',
-        reason: item.reason ?? '',
-        moisture: item.moisture,
-      })
-      const records = [
-        ...targetFlexcons.map((item) => ({
-          ...commonRecord(item),
-          kind: 'flexcon' as const,
-          quantityCount: 1,
-          quantityKg: item.quantity_kg,
-          weightKg: item.quantity_kg,
-        })),
-        ...targetPaperBags.map((item) => ({
-          ...commonRecord(item),
-          kind: 'paper_bag' as const,
-          quantityCount: item.bag_count,
-          quantityKg: item.bag_count * 30,
-          weightKg: 30,
-        })),
-      ]
-      const { blob, pageCount } = await generateInspectionLedgerPdf({
-        authorization: {
-          authorizationNo: selectedAuthorization.authorization_no,
-          fullName: selectedAuthorization.full_name,
-          address: selectedAuthorization.address ?? '',
-          feedRiceVariety: selectedAuthorization.feed_rice_variety ?? '',
-        },
-        records,
-      })
-      const url = URL.createObjectURL(blob)
-      if (pdfWindow) {
-        pdfWindow.location.href = url
-      } else {
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = `検査請求者別検査台帳_${selectedAuthorization.authorization_no}_${formatJapaneseDateForFilename(today())}.pdf`
-        anchor.click()
-      }
-      window.setTimeout(() => URL.revokeObjectURL(url), 300_000)
-      setDocumentPrintError('')
-      setGeneratedDocument({ authorizationId: selectedAuthorization.id, kind: 'inspection_ledger', url, pageCount })
-    } catch (error) {
-      if (pdfWindow) pdfWindow.close()
-      setInspectionLedgerFailure({
-        summary: '検査請求者別検査台帳を作成できませんでした。',
-        reasons: [error instanceof Error ? error.message : 'PDFの作成中に不明なエラーが発生しました。'],
-      })
-    } finally {
-      setInspectionLedgerBusy(false)
-    }
-  }
-
-  const createGradingNoticePdf = async () => {
-    if (!selectedAuthorization || gradingNoticeBusy) return
-    setGradingNoticeFailure(null)
-    const authorizationById = new Map(authorizations.map((authorization) => [authorization.id, authorization]))
-    const producerFlexcons = flexcons.filter((item) => item.authorization_id === selectedAuthorization.id)
-    const producerPaperBags = paperBags.filter((item) => item.authorization_id === selectedAuthorization.id)
-    const targetFlexcons = producerFlexcons.filter(isInspectionResultComplete)
-    const targetPaperBags = producerPaperBags.filter(isInspectionResultComplete)
-    if (targetFlexcons.length === 0 && targetPaperBags.length === 0) {
-      setGradingNoticeFailure(gradingNoticeFailureFor([...producerFlexcons, ...producerPaperBags]))
-      return
-    }
-
-    const pdfWindow = window.open('', '_blank')
-    if (pdfWindow) {
-      pdfWindow.document.title = '格付結果通知票を作成中'
-      pdfWindow.document.body.textContent = '格付結果通知票PDFを作成しています...'
-    }
-    setGradingNoticeBusy(true)
-    setNotice(null)
-    try {
-      const { generateGradingNoticePdf } = await import('../lib/gradingNoticePdf')
-      const records = [...targetFlexcons.map((item) => {
-        const authorization = authorizationById.get(item.authorization_id)
-        return authorization ? {
-          authorizationNo: authorization.authorization_no,
-          fullName: authorization.full_name,
-          prefecture: authorization.prefecture ?? '',
-          municipality: authorization.municipality ?? '',
-          feedRiceVariety: authorization.feed_rice_variety ?? '',
-          inspectionDate: item.inspection_date ?? '',
-          inspectionLocation: item.inspection_location ?? '',
-          fiscalYear: item.fiscal_year,
-          brand: item.brand ?? '',
-          grade: item.grade ?? '',
-          reason: item.reason ?? '',
-          kind: 'flexcon' as const,
-          quantity: item.quantity_kg,
-          moisture: item.moisture,
-        } : null
-      }), ...targetPaperBags.map((item) => {
-        const authorization = authorizationById.get(item.authorization_id)
-        return authorization ? {
-          authorizationNo: authorization.authorization_no,
-          fullName: authorization.full_name,
-          prefecture: authorization.prefecture ?? '',
-          municipality: authorization.municipality ?? '',
-          feedRiceVariety: authorization.feed_rice_variety ?? '',
-          inspectionDate: item.inspection_date ?? '',
-          inspectionLocation: item.inspection_location ?? '',
-          fiscalYear: item.fiscal_year,
-          brand: item.brand ?? '',
-          grade: item.grade ?? '',
-          reason: item.reason ?? '',
-          kind: 'paper_bag' as const,
-          quantity: item.bag_count,
-          moisture: item.moisture,
-        } : null
-      })].filter((record) => record !== null)
-      const { blob, pageCount } = await generateGradingNoticePdf(records)
-      const url = URL.createObjectURL(blob)
-      if (pdfWindow) {
-        pdfWindow.location.href = url
-      } else {
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = `格付結果通知票_${selectedAuthorization.authorization_no}_${formatJapaneseDateForFilename(today())}.pdf`
-        anchor.click()
-      }
-      window.setTimeout(() => URL.revokeObjectURL(url), 300_000)
-      setDocumentPrintError('')
-      setGeneratedDocument({ authorizationId: selectedAuthorization.id, kind: 'grading_notice', url, pageCount })
-    } catch (error) {
-      if (pdfWindow) pdfWindow.close()
-      setGradingNoticeFailure({
-        summary: '格付結果通知票を作成できませんでした。',
-        reasons: [error instanceof Error ? error.message : 'PDFの作成中に不明なエラーが発生しました。'],
-      })
-    } finally {
-      setGradingNoticeBusy(false)
-    }
-  }
-
-  const markInspectionDocumentPrinted = async () => {
-    if (!generatedDocument || documentPrintBusy) return
-    setDocumentPrintBusy(true)
-    setDocumentPrintError('')
-    try {
-      const { data, error } = await supabase.rpc('flexcon_inspection_document_print_status', {
-        p_worker_id: workerId,
-        p_authorization_id: generatedDocument.authorizationId,
-        p_printed_document: generatedDocument.kind,
-      })
-      if (error) throw error
-      setDocumentPrintStatus({ authorizationId: generatedDocument.authorizationId, counts: data })
-      setGeneratedDocument(null)
-      setNotice({ type: 'success', text: `${INSPECTION_DOCUMENT_NAMES[generatedDocument.kind]}の印刷を記録しました。` })
-    } catch (error) {
-      setDocumentPrintError(typeof error === 'object' && error && 'message' in error ? String(error.message) : '印刷を記録できませんでした。')
-    } finally {
-      setDocumentPrintBusy(false)
-    }
-  }
-
   const documentPrintCount = (kind: InspectionDocument) => {
     if (documentPrintStatus?.authorizationId !== selectedAuthorizationId) return null
     return documentPrintStatus?.counts ? documentPrintStatus.counts[kind] ?? 0 : undefined
@@ -1684,8 +1424,9 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       <button className="icon-button" type="button" title={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} aria-label={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} onClick={onBack}><ArrowLeft size={21} /></button>
       <div><h1>{selectedAuthorization.full_name}</h1><p>委任状№ {selectedAuthorization.authorization_no}　{[selectedAuthorization.prefecture, selectedAuthorization.municipality].filter(Boolean).join(' ')}{!readOnly && selectedRegistration ? `　登録No. ${selectedRegistration.registration_no}` : ''}　全期間の明細</p></div>
       {readOnly && <div className="producer-inspection-actions">
-        <button className="secondary-button inspection-document-button" type="button" onClick={() => void createInspectionLedgerPdf()} disabled={inspectionLedgerBusy || gradingNoticeBusy}><ClipboardList size={18} />{inspectionLedgerBusy ? 'PDF作成中...' : INSPECTION_DOCUMENT_NAMES.inspection_ledger}<InspectionPrintStatus count={documentPrintCount('inspection_ledger')} prominent /></button>
-        <button className="secondary-button inspection-document-button" type="button" onClick={() => void createGradingNoticePdf()} disabled={gradingNoticeBusy || inspectionLedgerBusy}><FileText size={18} />{gradingNoticeBusy ? 'PDF作成中...' : INSPECTION_DOCUMENT_NAMES.grading_notice}<InspectionPrintStatus count={documentPrintCount('grading_notice')} prominent /></button>
+        {(['inspection_ledger', 'grading_notice'] as const).map(kind => <div className="inspection-document-summary" key={kind}>
+          {INSPECTION_DOCUMENT_NAMES[kind]} <InspectionPrintStatus count={documentPrintCount(kind)} prominent />
+        </div>)}
       </div>}
     </div>
     {renderFlexconSection('推フレ', selectedStandardFlexcons, 'standard')}
@@ -1739,30 +1480,6 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         <div className="paper-split-total">合計 {(Number(splitCounts.first) || 0) + (Number(splitCounts.second) || 0)} / {splitPaper.bag_count}袋</div>
         <div className="modal-actions"><button className="primary-button" type="submit" disabled={busy}><TableRowsSplit size={18} />{busy ? '分割中...' : '分割する'}</button><button className="secondary-button" type="button" onClick={() => setSplitPaper(null)} disabled={busy}>取り消し</button></div>
       </form>
-    </section></div>}
-    {readOnly && generatedDocument && generatedDocument.authorizationId === selectedAuthorization.id && <div className="modal-backdrop"><section className="registration-modal" role="dialog" aria-modal="true" aria-labelledby="inspection-document-title">
-      <div className="modal-header"><h2 id="inspection-document-title">{INSPECTION_DOCUMENT_NAMES[generatedDocument.kind]}</h2></div>
-      <div className="certificate-created-panel">
-        <div className="certificate-created-message"><FileText size={28} /><div><strong>{generatedDocument.pageCount}ページのPDFを作成しました</strong><span>PDF画面で印刷し、完了したら「印刷完了」を押してください。</span></div></div>
-        {documentPrintError && <div className="inline-error" role="alert">{documentPrintError}</div>}
-        <div className="modal-actions">
-          <button className="secondary-button" type="button" onClick={() => window.open(generatedDocument.url, '_blank', 'noopener')}><ExternalLink size={18} />PDFを開く</button>
-          <button className="primary-button" type="button" onClick={() => void markInspectionDocumentPrinted()} disabled={documentPrintBusy}><Printer size={18} />{documentPrintBusy ? '記録中...' : '印刷完了'}</button>
-          <button className="secondary-button" type="button" onClick={() => setGeneratedDocument(null)} disabled={documentPrintBusy}>閉じる</button>
-        </div>
-      </div>
-    </section></div>}
-    {gradingNoticeFailure && <div className="modal-backdrop"><section className="registration-modal grading-notice-failure-modal" role="alertdialog" aria-modal="true" aria-labelledby="grading-notice-failure-title" aria-describedby="grading-notice-failure-description">
-      <div className="modal-header"><div><h2 id="grading-notice-failure-title"><CircleAlert size={22} />格付結果通知票を作成できません</h2></div><button className="icon-button" type="button" title="閉じる" aria-label="閉じる" onClick={() => setGradingNoticeFailure(null)}><X size={20} /></button></div>
-      <p id="grading-notice-failure-description">{gradingNoticeFailure.summary}</p>
-      <ul>{gradingNoticeFailure.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-      <div className="modal-actions"><button className="primary-button" type="button" autoFocus onClick={() => setGradingNoticeFailure(null)}>閉じる</button></div>
-    </section></div>}
-    {inspectionLedgerFailure && <div className="modal-backdrop"><section className="registration-modal grading-notice-failure-modal" role="alertdialog" aria-modal="true" aria-labelledby="inspection-ledger-failure-title" aria-describedby="inspection-ledger-failure-description">
-      <div className="modal-header"><div><h2 id="inspection-ledger-failure-title"><CircleAlert size={22} />検査請求者別検査台帳を作成できません</h2></div><button className="icon-button" type="button" title="閉じる" aria-label="閉じる" onClick={() => setInspectionLedgerFailure(null)}><X size={20} /></button></div>
-      <p id="inspection-ledger-failure-description">{inspectionLedgerFailure.summary}</p>
-      <ul>{inspectionLedgerFailure.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-      <div className="modal-actions"><button className="primary-button" type="button" autoFocus onClick={() => setInspectionLedgerFailure(null)}>閉じる</button></div>
     </section></div>}
     {notice && <div className={`notice operation-log ${notice.type}`}>{notice.text}</div>}
   </div>
