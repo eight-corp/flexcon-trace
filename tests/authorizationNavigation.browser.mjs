@@ -215,11 +215,16 @@ try {
       assert.equal(await table.isVisible(), false)
       assert.equal(await printSheet.locator('thead').evaluate(el => getComputedStyle(el).display), 'table-header-group')
       assert.equal(await printSheet.locator('tbody tr').count(), records.length - 1)
-      const pdf = await PDFDocument.load(await page.pdf({ preferCSSPageSize: true }))
-      assert.ok(pdf.getPageCount() > 1)
-      for (const pdfPage of pdf.getPages()) {
-        const { width, height } = pdfPage.getSize()
-        assert.ok(Math.abs(width - 841.89) < 2 && Math.abs(height - 595.28) < 2, "Each page is A4 landscape")
+      for (const landscape of [false, true]) {
+        const orientation = landscape ? 'landscape' : 'portrait'
+        const pdf = await PDFDocument.load(await page.pdf({ format: 'A4', landscape, preferCSSPageSize: true }))
+        assert.ok(pdf.getPageCount() >= 3)
+        const [expectedWidth, expectedHeight] = landscape ? [841.89, 595.28] : [595.28, 841.89]
+        for (const [index, pdfPage] of pdf.getPages().entries()) {
+          const { width, height } = pdfPage.getSize()
+          assert.ok(Math.abs(width - expectedWidth) < 2 && Math.abs(height - expectedHeight) < 2,
+            'Page ' + (index + 1) + ' must be A4 ' + orientation + ', got ' + width + ' × ' + height)
+        }
       }
       await page.emulateMedia({ media: "screen" })
       assert.deepEqual(errors, [])
