@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
-import { ArrowDown, ArrowUp, FileUp, FilterX, Pencil, Plus, Printer, Save, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, FileUp, Filter, FilterX, Pencil, Plus, Printer, Save, Trash2, X } from 'lucide-react'
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
 import { authorizationAddError, sameAuthorizationPerson } from '../lib/authorizationValidation'
@@ -180,6 +180,8 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const [inspectionTargetAuthorizationIds, setInspectionTargetAuthorizationIds] = useState<Set<string> | null>(null)
   const [deleteProtectedAuthorizationIds, setDeleteProtectedAuthorizationIds] = useState<Set<string> | null>(null)
   const { sort, columnFilters, textFilters: columnTextFilters } = listState
+  const purchaseFilter = columnFilters.purchase_status
+  const onlyWithInspection = purchaseFilter?.length === 1 && purchaseFilter[0] === 'あり'
   const hasColumnFilters = Object.keys(columnFilters).length > 0 || Object.values(columnTextFilters).some(Boolean)
   const [notice, setNotice] = useState<Notice>(null)
   const [version, setVersion] = useState(0)
@@ -304,6 +306,15 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     if (value) next[key] = value
     else delete next[key]
     return { ...current, textFilters: next }
+  })
+
+  const toggleInspectionFilter = () => onListStateChange((current) => {
+    const columnFilters = { ...current.columnFilters }
+    const textFilters = { ...current.textFilters }
+    if (onlyWithInspection) delete columnFilters.purchase_status
+    else columnFilters.purchase_status = ['あり']
+    delete textFilters.purchase_status
+    return { ...current, columnFilters, textFilters }
   })
 
   const setText = (field: keyof FormState, value: string) => {
@@ -618,6 +629,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       <div className="page-heading"><p>登録済みの委任状情報を確認・更新します。</p></div>
 
       <div className="authorization-actions-row">
+        <button className={onlyWithInspection ? "primary-button" : "secondary-button"} type="button" aria-pressed={onlyWithInspection} disabled={!inspectionTargetAuthorizationIds && !onlyWithInspection} onClick={toggleInspectionFilter}><Filter size={16} />検査記録ありのみ</button>
         <button className="secondary-button" type="button" title="一覧の絞り込みをクリア" disabled={!hasColumnFilters} onClick={() => onListStateChange((current) => ({ ...current, columnFilters: {}, textFilters: {} }))}><FilterX size={16} />絞り込み解除</button>
         {isAdmin && <input
           ref={fileInputRef}
