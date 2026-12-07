@@ -12,9 +12,9 @@ import { INSPECTION_DOCUMENT_NAMES, InspectionPrintStatus, type InspectionDocume
 import { InspectionDocumentDialog } from './InspectionDocumentDialog'
 
 const PRINT_COLUMNS: InspectionDocument[] = ['grading_notice', 'inspection_ledger']
-const LIST_PRINT_COLUMNS = AUTHORIZATION_COLUMNS.flatMap((column): Array<
-  { key: AuthorizationColumn; label: string } | { key: InspectionDocument; label: string; document: true }
-> => column.key === 'farming_plan' ? [column, ...PRINT_COLUMNS.map((key) => ({ key, label: INSPECTION_DOCUMENT_NAMES[key], document: true as const }))] : [column])
+const LIST_PRINT_COLUMNS = AUTHORIZATION_COLUMNS.filter(({ key }) => (
+  ['authorization_no', 'full_name', 'address', 'phone', 'crop_type', 'notes'].includes(key)
+))
 
 type Props = {
   workerId: string
@@ -769,9 +769,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
           <colgroup>{LIST_PRINT_COLUMNS.map(({ key }) => <col key={key} className={key} />)}</colgroup>
           <thead><tr>{LIST_PRINT_COLUMNS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
           <tbody>{filtered.map((record) => <tr key={record.id}>
-            {LIST_PRINT_COLUMNS.map((column) => <td key={column.key}>{'document' in column
-              ? <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[column.key] ?? 0 : printCounts} />
-              : authorizationColumnValue(record, column.key, inspectionTargetAuthorizationIds)}</td>)}
+            {LIST_PRINT_COLUMNS.map(({ key }) => <td key={key}>{authorizationColumnValue(record, key)}</td>)}
           </tr>)}</tbody>
         </table>
       </section>, document.body)}

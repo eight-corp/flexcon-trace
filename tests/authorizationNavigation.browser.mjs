@@ -118,7 +118,10 @@ try {
       const printSheet = page.locator('.authorization-print-sheet')
       assert.equal(await printSheet.isVisible(), false)
       assert.deepEqual(await printSheet.locator('tbody td:first-child').allTextContents(), expectedNumbers)
-      assert.equal(await printSheet.locator('thead th').count(), 14)
+      assert.deepEqual(await printSheet.locator('thead th').allTextContents(), [
+        '№', '氏名', '住所', '電話番号', '農作物の種類', '備考',
+      ])
+      assert.equal(await printSheet.locator('tbody tr').first().locator('td').count(), 6)
       assert.equal(await printSheet.getByText('操作', { exact: true }).count(), 0)
       assert.equal(await printSheet.locator('input, button').count(), 0)
       await page.getByRole('button', { name: '一覧をA4印刷', exact: true }).click()

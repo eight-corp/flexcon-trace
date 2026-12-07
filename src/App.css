@@ -588,7 +588,7 @@
 @media print {
   body:has(> .authorization-print-sheet) > :not(.authorization-print-sheet) { display: none !important; }
   body:has(> .authorization-print-sheet) { min-width: 0; min-height: 0; background: #fff; }
-  .authorization-print-sheet { display: block; page: authorization-list; color: #111; font-size: 8pt; line-height: 1.35; }
+  .authorization-print-sheet { display: block; page: authorization-list; color: #111; font-size: 9pt; line-height: 1.35; }
   .authorization-print-sheet h1 { margin: 0 0 2mm; font-size: 15pt; }
   .authorization-print-sheet p { margin: 0 0 3mm; }
   .authorization-print-sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -596,15 +596,12 @@
   .authorization-print-sheet tr { break-inside: avoid; }
   .authorization-print-sheet th, .authorization-print-sheet td { border: 0.2mm solid #777; padding: 1.1mm; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
   .authorization-print-sheet th { text-align: center; }
-  .authorization-print-sheet col.authorization_no, .authorization-print-sheet col.purchase_status { width: 4%; }
-  .authorization-print-sheet col.full_name { width: 11%; }
-  .authorization-print-sheet col.address { width: 15%; }
-  .authorization-print-sheet col.prefecture { width: 5%; }
-  .authorization-print-sheet col.inspection_ledger, .authorization-print-sheet col.phone { width: 8%; }
-  .authorization-print-sheet col.seed_purchase_slip, .authorization-print-sheet col.farming_plan,
-  .authorization-print-sheet col.crop_type, .authorization-print-sheet col.notes { width: 6%; }
-  .authorization-print-sheet .inspection-document-status { display: inline; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; white-space: normal; }
-  .authorization-print-sheet .inspection-document-status svg { display: none; }
+  .authorization-print-sheet col.authorization_no { width: 5%; }
+  .authorization-print-sheet col.full_name { width: 14%; }
+  .authorization-print-sheet col.address { width: 30%; }
+  .authorization-print-sheet col.phone { width: 13%; }
+  .authorization-print-sheet col.crop_type { width: 12%; }
+  .authorization-print-sheet col.notes { width: 26%; }
 }
 .authorization-actions-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 14px; }
 .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
