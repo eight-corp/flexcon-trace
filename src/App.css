@@ -780,6 +780,9 @@
 .inspection-completion-status { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 4px; font-size: 12px; font-weight: 700; }
 .inspection-completion-status.complete { background: var(--green-soft); color: var(--green-dark); }
 .inspection-completion-status.incomplete { background: var(--amber-soft); color: var(--amber); }
+.inspection-certificate-action { border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.inspection-certificate-action:hover { text-decoration-thickness: 2px; }
+.inspection-certificate-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .inspection-summary-table { width: max-content; min-width: 0; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .inspection-summary-table th, .inspection-summary-table td { height: 36px; padding: 5px 8px; border-right: 1px solid #e5e8e5; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .inspection-summary-table thead { position: sticky; top: 0; z-index: 4; }

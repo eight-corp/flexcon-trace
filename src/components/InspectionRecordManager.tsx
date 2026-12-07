@@ -335,8 +335,11 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const [notice, setNotice] = useState<Notice>(null)
   const [version, setVersion] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [certificateDialogOpen, setCertificateDialogOpen] = useState(false)
-  const [certificateKind, setCertificateKind] = useState<CertificateKind>('standard')
+  const [certificateScope, setCertificateScope] = useState<{
+    kind: CertificateKind
+    authorizationId: string
+    flexconIds: Set<string>
+  } | null>(null)
   const [certificateRange, setCertificateRange] = useState({ start: '', count: '' })
   const [certificateManagementQr, setCertificateManagementQr] = useState(false)
   const [certificateBusy, setCertificateBusy] = useState(false)
@@ -451,7 +454,13 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const selectedBulkFlexcons = selectedFlexcons.filter((item) => flexconRecordKind(item, weights) === 'bulk')
   const selectedPaperBags = paperBags.filter((item) => item.authorization_id === selectedAuthorizationId)
   const selectedRegistration = registrations.find((item) => item.id === selectedRegistrationId) ?? null
-  const certificateFlexconsFor = (kind: CertificateKind) => kind === 'bulk' ? selectedBulkFlexcons : selectedStandardFlexcons
+  const certificateAuthorization = certificateScope
+    ? authorizations.find((item) => item.id === certificateScope.authorizationId)
+    : undefined
+  const certificateCandidates = certificateScope
+    ? flexcons.filter((item) => certificateScope.flexconIds.has(item.id))
+      .sort((left, right) => left.flexcon_no - right.flexcon_no)
+    : []
   const selectedRegistrationRecords: Array<FlexconInspection | PaperBagInspection> = [...selectedFlexcons, ...selectedPaperBags]
   const batchMetadata = batchMetadataDraft.registration_id === selectedRegistrationId ? batchMetadataDraft : {
     registration_id: selectedRegistrationId,
@@ -550,7 +559,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         return (selected === undefined || selected.includes(value)) && matchesFilterText(value, summaryTextFilters[column.key] ?? '')
       })
     })
-    if (!summarySort) return rows
+    if (!summarySort) return rows.sort((left, right) => Number(left.inspectionStatus === '完了') - Number(right.inspectionStatus === '完了'))
     return rows.sort((left, right) => {
       const leftValue = summarySortValue(left, summarySort.key)
       const rightValue = summarySortValue(right, summarySort.key)
@@ -1129,33 +1138,31 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       setNotice({ type: 'error', text: error && typeof error === 'object' && 'message' in error ? String(error.message) : '追加できませんでした。通信状態を確認してください。' })
     } finally { setBusy(false) }
   }
-  const openCertificateDialog = (kind: CertificateKind) => {
-    const candidates = certificateFlexconsFor(kind)
+  const openCertificateDialog = (kind: CertificateKind, authorizationId: string, candidates: FlexconInspection[]) => {
     if (candidates.length === 0) return
     if (generatedCertificate) URL.revokeObjectURL(generatedCertificate.url)
     setGeneratedCertificate(null)
     setCertificateError('')
-    setCertificateKind(kind)
+    setCertificateScope({ kind, authorizationId, flexconIds: new Set(candidates.map((item) => item.id)) })
     setCertificateRange(certificateDefaultRange(candidates))
     setCertificateManagementQr(false)
-    setCertificateDialogOpen(true)
   }
   const closeCertificateDialog = () => {
     if (certificateBusy) return
     if (generatedCertificate) URL.revokeObjectURL(generatedCertificate.url)
     setGeneratedCertificate(null)
     setCertificateError('')
-    setCertificateDialogOpen(false)
+    setCertificateScope(null)
   }
   const certificateTargets = () => {
     const start = Number(certificateRange.start)
     const count = Number(certificateRange.count)
     if (!Number.isInteger(start) || !Number.isInteger(count) || count <= 0) return []
-    return certificateFlexconsFor(certificateKind).filter((item) => item.flexcon_no >= start).slice(0, count)
+    return certificateCandidates.filter((item) => item.flexcon_no >= start).slice(0, count)
   }
   const createCertificatePdf = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!selectedAuthorization || certificateBusy) return
+    if (!certificateScope || !certificateAuthorization || certificateBusy) return
     const start = Number(certificateRange.start)
     const count = Number(certificateRange.count)
     if (!Number.isInteger(start) || !Number.isInteger(count) || start <= 0 || count <= 0) {
@@ -1171,7 +1178,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       setCertificateError(`開始№以降の印刷対象は${targets.length}枚です。枚数を${targets.length}以下にしてください。`)
       return
     }
-    const quantityConfirmation = certificateKind === 'standard' ? certificateQuantityConfirmation(targets, weights) : null
+    const quantityConfirmation = certificateScope.kind === 'standard' ? certificateQuantityConfirmation(targets, weights) : null
     if (quantityConfirmation && !window.confirm(quantityConfirmation)) return
 
     const pdfWindow = window.open('', '_blank')
@@ -1186,15 +1193,15 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       const blob = await generateInspectionCertificatePdf({
         includeManagementQr: isAdmin && certificateManagementQr,
         authorization: {
-          authorizationNo: selectedAuthorization.authorization_no,
-          fullName: selectedAuthorization.full_name,
-          address: selectedAuthorization.address ?? '',
-          prefecture: selectedAuthorization.prefecture ?? '',
-          feedRiceVariety: selectedAuthorization.feed_rice_variety ?? '',
+          authorizationNo: certificateAuthorization.authorization_no,
+          fullName: certificateAuthorization.full_name,
+          address: certificateAuthorization.address ?? '',
+          prefecture: certificateAuthorization.prefecture ?? '',
+          feedRiceVariety: certificateAuthorization.feed_rice_variety ?? '',
         },
         flexcons: targets.map((item) => ({
           flexconNo: item.flexcon_no,
-          lotNumber: item.lot_number || `${westernYear(item.fiscal_year)}${selectedAuthorization.authorization_no.padStart(4, '0')}${String(item.flexcon_no).padStart(3, '0')}`,
+          lotNumber: item.lot_number || `${westernYear(item.fiscal_year)}${certificateAuthorization.authorization_no.padStart(4, '0')}${String(item.flexcon_no).padStart(3, '0')}`,
           fiscalYear: item.fiscal_year,
           inspectionDate: item.inspection_date,
           inspectorName: item.inspector_name ?? '',
@@ -1207,7 +1214,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       if (generatedCertificate) URL.revokeObjectURL(generatedCertificate.url)
       const url = URL.createObjectURL(blob)
       const end = targets[targets.length - 1].flexcon_no
-      const fileName = `検査証明書_${certificateKind === 'bulk' ? 'バラ_' : ''}${selectedAuthorization.authorization_no}_${start}-${end}.pdf`
+      const fileName = `検査証明書_${certificateScope.kind === 'bulk' ? 'バラ_' : ''}${certificateAuthorization.authorization_no}_${start}-${end}.pdf`
       setGeneratedCertificate({
         url,
         fileName,
@@ -1361,7 +1368,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     </form></div>
   }
   const renderFlexconSection = (title: string, items: FlexconInspection[], certificateSectionKind: CertificateKind) => items.length === 0 && (readOnly || !selectedRegistration) ? null : <section className="section-band inspection-detail-section">
-    <div className="section-title"><div><h2>{title}</h2><span>{items.length}本</span></div>{!readOnly && <div className="button-row">{items.length > 0 && <span className="certificate-status-key"><span aria-hidden="true" />印刷済み</span>}<button className="secondary-button certificate-create-button" type="button" disabled={certificateFlexconsFor(certificateSectionKind).length === 0} onClick={() => openCertificateDialog(certificateSectionKind)}><FileText size={18} />検査証明書作成</button></div>}</div>
+    <div className="section-title"><div><h2>{title}</h2><span>{items.length}本</span></div>{!readOnly && <div className="button-row">{items.length > 0 && <span className="certificate-status-key"><span aria-hidden="true" />印刷済み</span>}<button className="secondary-button certificate-create-button" type="button" disabled={!selectedAuthorization || items.length === 0} onClick={() => { if (selectedAuthorization) openCertificateDialog(certificateSectionKind, selectedAuthorization.id, items) }}><FileText size={18} />検査証明書作成</button></div>}</div>
     <div className="inspection-detail-table-wrap"><table className="inspection-detail-table" onKeyDownCapture={navigateInspectionField}>
       <thead><tr><th>№</th><th>年度</th><th>仕入日</th><th>仕切り書</th><th>検査日</th><th>検査員</th><th>検査場所</th><th>産地</th><th>銘柄</th><th>数量（kg）</th><th>水分</th><th>等級</th><th>理由</th>{!readOnly && <th></th>}</tr></thead>
       <tbody>{items.map((item) => <tr id={`inspection-record-${item.id}`} className={[(item.certificate_print_count ?? 0) > 0 ? 'certificate-printed-row' : '', !detailDrafts[item.id] && isInspectionResultComplete(item) ? 'inspection-complete-row' : '', selectedRecordTarget?.kind === 'flexcon' && highlightedRecordIds.has(item.id) ? 'inspection-target-row' : ''].filter(Boolean).join(' ') || undefined} title={(item.certificate_print_count ?? 0) > 0 ? `印刷済み（${item.certificate_print_count}回）` : '未印刷'} key={item.id}><td>{item.flexcon_no}</td>{readOnly ? renderReadOnlyMetadataFields(item) : renderInlineMetadataFields('flexcon', item)}{readOnly ? renderReadOnlyProductFields(item) : renderInlineProductFields('flexcon', item)}{readOnly ? renderReadOnlyResultFields(item) : renderInlineResultFields('flexcon', item)}{!readOnly && <td className="inspection-row-actions"><button className="icon-button delete-icon" type="button" title="削除" aria-label={`№${item.flexcon_no}を削除`} onClick={() => void deleteFlexcon(item)}><Trash2 size={17} /></button></td>}</tr>)}
@@ -1370,9 +1377,30 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     </table>{renderDetailAddition(certificateSectionKind)}</div>
   </section>
 
+  const renderCertificateDialog = () => (
+    !readOnly && certificateScope && certificateAuthorization && <div className="modal-backdrop"><section className="registration-modal certificate-modal" role="dialog" aria-modal="true" aria-labelledby="certificate-dialog-title">
+        <div className="modal-header"><div><h2 id="certificate-dialog-title">検査証明書作成</h2><p>{certificateScope.kind === 'bulk' ? 'バラ' : '推フレ'}　{certificateAuthorization.full_name}　委任状№ {certificateAuthorization.authorization_no}</p></div><button className="icon-button" type="button" title="閉じる" aria-label="閉じる" onClick={closeCertificateDialog} disabled={certificateBusy}><X size={20} /></button></div>
+        {!generatedCertificate ? <form className="certificate-range-form" onSubmit={(event) => void createCertificatePdf(event)}>
+          <div className="certificate-range-fields">
+            <label>開始№<input type="number" min="1" step="1" value={certificateRange.start} onChange={(event) => setCertificateRange((current) => ({ ...current, start: event.target.value }))} required autoFocus /></label>
+            <span aria-hidden="true">から</span>
+            <label>枚数<input type="number" min="1" step="1" value={certificateRange.count} onChange={(event) => setCertificateRange((current) => ({ ...current, count: event.target.value }))} required /></label>
+          </div>
+          {isAdmin && <div className="switch-field"><span>QRコードを付ける</span><ToggleSwitch checked={certificateManagementQr} label="QRコードを付ける" onChange={() => setCertificateManagementQr((current) => !current)} disabled={certificateBusy} /></div>}
+          <div className="certificate-range-summary">{!certificateRange.start && !certificateRange.count && certificateCandidates.every((item) => (item.certificate_print_count ?? 0) > 0) ? 'すべて印刷済み' : <>対象 {certificateTargets().length}本　印刷済み {certificateTargets().filter((item) => (item.certificate_print_count ?? 0) > 0).length}本</>}</div>
+          {certificateError && <div className="inline-error">{certificateError}</div>}
+          <div className="modal-actions"><button className="primary-button" type="submit" disabled={certificateBusy}><FileText size={18} />{certificateBusy ? 'PDF作成中...' : 'PDFを作成'}</button><button className="secondary-button" type="button" onClick={closeCertificateDialog} disabled={certificateBusy}>取り消し</button></div>
+        </form> : <div className="certificate-created-panel">
+          <div className="certificate-created-message"><FileText size={28} /><div><strong>{generatedCertificate.count}ページのPDFを作成しました</strong><span>{generatedCertificate.previouslyPrintedCount > 0 ? `印刷済みのフレコンを${generatedCertificate.previouslyPrintedCount}本含みます。` : 'PDFの画面で印刷してください。'}</span></div></div>
+          {certificateError && <div className="inline-error">{certificateError}</div>}
+          <div className="modal-actions"><button className="secondary-button" type="button" onClick={reopenCertificatePdf}><ExternalLink size={18} />PDFを開く</button><button className="primary-button" type="button" onClick={() => void markCertificatePrinted()} disabled={certificateBusy}><Printer size={18} />{certificateBusy ? '記録中...' : '印刷完了'}</button><button className="secondary-button" type="button" onClick={closeCertificateDialog} disabled={certificateBusy}>閉じる</button></div>
+        </div>}
+      </section></div>
+  )
+
   if (!selectedAuthorization) {
     return <div className="inspection-page">
-      <div className="page-heading inspection-summary-heading"><p>生産者詳細で追加した順番に検査記録を表示します。</p><div className="inspection-summary-heading-actions"><button className="secondary-button inspection-summary-add-button" type="button" title={summaryView === 'list' ? '一覧の絞り込みをクリア' : '集計の絞り込みをクリア'} disabled={summaryView === 'list' ? !hasSummaryFilters : !hasAggregateFilters} onClick={summaryView === 'list' ? clearSummaryFilters : clearAggregateFilters}><FilterX size={16} />絞り込み解除</button>{summaryView === 'list' && !readOnly && <button className={`inspection-summary-add-button ${addGroupFormOpen ? 'secondary-button' : 'primary-button'}`} type="button" aria-expanded={addGroupFormOpen} onClick={toggleAddGroupForm}>{addGroupFormOpen ? <><X size={16} />閉じる</> : <><Plus size={16} />追加</>}</button>}</div></div>
+      <div className="page-heading inspection-summary-heading"><p>未完了の検査記録を先に表示します。</p><div className="inspection-summary-heading-actions"><button className="secondary-button inspection-summary-add-button" type="button" title={summaryView === 'list' ? '一覧の絞り込みをクリア' : '集計の絞り込みをクリア'} disabled={summaryView === 'list' ? !hasSummaryFilters : !hasAggregateFilters} onClick={summaryView === 'list' ? clearSummaryFilters : clearAggregateFilters}><FilterX size={16} />絞り込み解除</button>{summaryView === 'list' && !readOnly && <button className={`inspection-summary-add-button ${addGroupFormOpen ? 'secondary-button' : 'primary-button'}`} type="button" aria-expanded={addGroupFormOpen} onClick={toggleAddGroupForm}>{addGroupFormOpen ? <><X size={16} />閉じる</> : <><Plus size={16} />追加</>}</button>}</div></div>
       <div className="inspection-record-tabs inspection-summary-tabs" role="tablist" aria-label="検査記録の表示">
         <button type="button" role="tab" aria-selected={summaryView === 'list'} className={summaryView === 'list' ? 'active' : ''} onClick={() => setSummaryView('list')}><List size={18} />一覧</button>
         <button type="button" role="tab" aria-selected={summaryView === 'aggregate'} className={summaryView === 'aggregate' ? 'active' : ''} onClick={() => { setProducerPickerOpen(false); setAddGroupFormOpen(false); setSummaryView('aggregate') }}><BarChart3 size={18} />集計</button>
@@ -1409,12 +1437,19 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
         <thead><tr>{SUMMARY_COLUMNS.map((column) => <InspectionSummaryColumnHeader key={column.key} column={column} sort={summarySort} values={summaryFilterValues[column.key]} selectedValues={summaryColumnFilters[column.key]} textValue={summaryTextFilters[column.key] ?? ''} onSort={changeSummarySort} onFilterChange={changeSummaryColumnFilter} onTextChange={changeSummaryTextFilter} />)}{!readOnly && <th className="inspection-summary-actions-heading">操作</th>}</tr></thead>
         <tbody>{displayedSummary.map((row, index) => <tr className={index > 0 && displayedSummary[index - 1].registrationId !== row.registrationId ? 'inspection-summary-registration-start' : undefined} key={row.groupKey} tabIndex={0} onClick={() => openSummaryRecord(row)} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) openSummaryRecord(row) }}>
-          <td><span className={`inspection-completion-status ${row.inspectionStatus === '完了' ? 'complete' : 'incomplete'}`}>{row.inspectionStatus === '完了' ? <CircleCheck size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}{row.inspectionStatus}</span></td>
+          <td>{!readOnly && row.inspectionStatus === '未完了' && row.recordKind === 'standard'
+            ? <button className="inspection-completion-status incomplete inspection-certificate-action" type="button" title="検査証明書を印刷" aria-label="未完了・検査証明書を印刷" onClick={(event) => {
+              event.stopPropagation()
+              const ids = new Set(row.flexconIds)
+              openCertificateDialog('standard', row.authorizationId, flexcons.filter((item) => ids.has(item.id)))
+            }}><Printer size={15} aria-hidden="true" />未完了</button>
+            : <span className={`inspection-completion-status ${row.inspectionStatus === '完了' ? 'complete' : 'incomplete'}`}>{row.inspectionStatus === '完了' ? <CircleCheck size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}{row.inspectionStatus}</span>}</td>
           <td className="numeric-cell">{row.authorizationNo}</td><td>{row.settlementNo}</td><td>{row.purchaseDates}</td><td>{row.inspectionDates}</td><td><strong>{row.fullName}</strong></td><td>{row.origin}</td><td>{row.municipality}</td><td>{row.inspectionLocations}</td><td>{row.brands}</td><td>{inspectionSummaryKindLabel(row.recordKind)}</td><td>{row.grade}</td><td className="numeric-cell">{row.flexconCount.toLocaleString()}本</td><td className="numeric-cell">{row.paperBagCount.toLocaleString()}袋</td><td className="numeric-cell">{row.bulkQuantity.toLocaleString()}kg</td><td className="inspection-progress-inspected numeric-cell">{row.inspectedQuantity.toLocaleString()}kg</td><td className="inspection-progress-uninspected numeric-cell">{row.uninspectedQuantity.toLocaleString()}kg</td>
           {!readOnly && <td className="inspection-summary-actions"><button className="icon-button delete-icon" type="button" title={row.partialPeriodGroup ? '期間外の同じグループがあります。明細から削除してください。' : 'この行だけを削除'} aria-label={`${row.fullName}・${row.inspectionDates || '検査日未設定'}・${row.brands || '銘柄未設定'}・${inspectionSummaryKindLabel(row.recordKind)}の行を削除`} disabled={busy || row.partialPeriodGroup} onClick={(event) => { event.stopPropagation(); void deleteInspectionRegistration(row) }}><Trash2 size={17} /></button></td>}
         </tr>)}
         {displayedSummary.length === 0 && <tr><td colSpan={SUMMARY_COLUMNS.length + (readOnly ? 0 : 1)} className="empty-state">該当する検査記録はありません</td></tr>}</tbody>
       </table></div>}
+      {renderCertificateDialog()}
       {notice && <div className={`notice operation-log ${notice.type}`}>{notice.text}</div>}
     </div>
   }
@@ -1454,24 +1489,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         </tbody>
       </table>{renderDetailAddition('paper')}</div>
     </section>}
-    {!readOnly && certificateDialogOpen && <div className="modal-backdrop"><section className="registration-modal certificate-modal" role="dialog" aria-modal="true" aria-labelledby="certificate-dialog-title">
-      <div className="modal-header"><div><h2 id="certificate-dialog-title">検査証明書作成</h2><p>{certificateKind === 'bulk' ? 'バラ' : '推フレ'}　{selectedAuthorization.full_name}　委任状№ {selectedAuthorization.authorization_no}</p></div><button className="icon-button" type="button" title="閉じる" aria-label="閉じる" onClick={closeCertificateDialog} disabled={certificateBusy}><X size={20} /></button></div>
-      {!generatedCertificate ? <form className="certificate-range-form" onSubmit={(event) => void createCertificatePdf(event)}>
-        <div className="certificate-range-fields">
-          <label>開始№<input type="number" min="1" step="1" value={certificateRange.start} onChange={(event) => setCertificateRange((current) => ({ ...current, start: event.target.value }))} required autoFocus /></label>
-          <span aria-hidden="true">から</span>
-          <label>枚数<input type="number" min="1" step="1" value={certificateRange.count} onChange={(event) => setCertificateRange((current) => ({ ...current, count: event.target.value }))} required /></label>
-        </div>
-        {isAdmin && <div className="switch-field"><span>QRコードを付ける</span><ToggleSwitch checked={certificateManagementQr} label="QRコードを付ける" onChange={() => setCertificateManagementQr((current) => !current)} disabled={certificateBusy} /></div>}
-        <div className="certificate-range-summary">{!certificateRange.start && !certificateRange.count && certificateFlexconsFor(certificateKind).every((item) => (item.certificate_print_count ?? 0) > 0) ? 'すべて印刷済み' : <>対象 {certificateTargets().length}本　印刷済み {certificateTargets().filter((item) => (item.certificate_print_count ?? 0) > 0).length}本</>}</div>
-        {certificateError && <div className="inline-error">{certificateError}</div>}
-        <div className="modal-actions"><button className="primary-button" type="submit" disabled={certificateBusy}><FileText size={18} />{certificateBusy ? 'PDF作成中...' : 'PDFを作成'}</button><button className="secondary-button" type="button" onClick={closeCertificateDialog} disabled={certificateBusy}>取り消し</button></div>
-      </form> : <div className="certificate-created-panel">
-        <div className="certificate-created-message"><FileText size={28} /><div><strong>{generatedCertificate.count}ページのPDFを作成しました</strong><span>{generatedCertificate.previouslyPrintedCount > 0 ? `印刷済みのフレコンを${generatedCertificate.previouslyPrintedCount}本含みます。` : 'PDFの画面で印刷してください。'}</span></div></div>
-        {certificateError && <div className="inline-error">{certificateError}</div>}
-        <div className="modal-actions"><button className="secondary-button" type="button" onClick={reopenCertificatePdf}><ExternalLink size={18} />PDFを開く</button><button className="primary-button" type="button" onClick={() => void markCertificatePrinted()} disabled={certificateBusy}><Printer size={18} />{certificateBusy ? '記録中...' : '印刷完了'}</button><button className="secondary-button" type="button" onClick={closeCertificateDialog} disabled={certificateBusy}>閉じる</button></div>
-      </div>}
-    </section></div>}
+    {renderCertificateDialog()}
     {!readOnly && splitPaper && <div className="modal-backdrop"><section className="registration-modal paper-split-modal" role="dialog" aria-modal="true" aria-labelledby="paper-split-title">
       <div className="modal-header"><div><h2 id="paper-split-title">紙袋を2行に分割</h2><p>{splitPaper.brand}　元の数量 {splitPaper.bag_count}袋</p></div><button className="icon-button" type="button" title="閉じる" aria-label="閉じる" onClick={() => setSplitPaper(null)} disabled={busy}><X size={20} /></button></div>
       <form className="paper-split-form" onSubmit={(event) => void splitPaperBags(event)}>

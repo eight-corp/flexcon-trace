@@ -11,12 +11,13 @@ try {
   for (const width of [1440, 390]) for (const scenario of ['changed-only', 'mixed']) {
     const flexcons = (scenario === 'changed-only'
       ? Array.from({ length: 40 }, () => ({ brand: 'まっしぐら', quantity_kg: 1080 }))
-      : [{ brand: 'まっしぐら', quantity_kg: 1020 }, { brand: 'まっしぐら', quantity_kg: 1080 }, { brand: '飼料用玄米', quantity_kg: 1030, grade: '合格' }, { brand: '飼料用玄米', quantity_kg: 1000, grade: '合格' }, { brand: 'まっしぐら', quantity_kg: 125, record_kind: 'bulk' }])
+      : [{ brand: 'まっしぐら', quantity_kg: 1020 }, { brand: 'まっしぐら', quantity_kg: 1080, moisture: null }, { brand: '飼料用玄米', quantity_kg: 1030, grade: '合格' }, { brand: '飼料用玄米', quantity_kg: 1000, grade: '合格' }, { brand: 'まっしぐら', quantity_kg: 125, record_kind: 'bulk', moisture: null }])
       .map((item, index) => ({ ...base, ...item, id: `f${index + 1}`, flexcon_no: index + 1, lot_number: `20260600${String(index + 1).padStart(3, '0')}` }))
     const data = {
       flexcon_authorizations: [{ id: 'a', authorization_no: '600', full_name: '証明書確認用', address: '青森県', prefecture: '青森県', feed_rice_variety: '飼料用品種' }],
       flexcon_inspection_registrations: [{ id: 'r', authorization_id: 'a', registration_no: 1 }],
       flexcon_inspection_flexcons: flexcons,
+      flexcon_inspection_paper_bags: scenario === 'mixed' ? [{ ...base, id: 'p1', brand: 'まっしぐら', bag_count: 2, moisture: null }] : [],
       flexcon_inspection_weights: [{ weight_type: 'feed_rice', weight_kg: 1000 }, { weight_type: 'branded_rice', weight_kg: 1020 }],
     }
     const original = structuredClone(data)
@@ -51,7 +52,7 @@ try {
         let body = []
         if (resource === 'rpc/business_session') body = { ok: true, workerId: 'tester', workerName: '確認用', permissions: { rice_shipping: 'operator' } }
         else if (resource === 'rpc/flexcon_get_undo_status') body = { operation_id: null }
-        else if (route.request().method() !== 'GET') mutations.push(resource)
+        else if (route.request().method() !== 'GET') mutations.push({ resource, args: route.request().postDataJSON() })
         else body = data[resource] || []
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
       })
@@ -65,8 +66,6 @@ try {
       await page.clock.setFixedTime('2026-10-23T12:00:00+09:00')
       await page.goto('https://certificate.test/')
       await page.getByRole('button', { name: '検査記録', exact: true }).click()
-      await page.locator('.inspection-summary-table tbody tr').first().click()
-      await page.locator('.producer-inspection-page').waitFor()
       const modal = page.getByRole('dialog', { name: '検査証明書作成', exact: true })
       const open = async (section = 0) => {
         const button = page.locator('.inspection-detail-section').nth(section).getByRole('button', { name: '検査証明書作成', exact: true })
@@ -92,6 +91,32 @@ try {
         }
         await modal.locator('.modal-actions').getByRole('button', { name: '閉じる', exact: true }).click()
       }
+      const rows = page.locator('.inspection-summary-table tbody tr')
+      const printFromList = page.getByRole('button', { name: '未完了・検査証明書を印刷', exact: true })
+      if (scenario === 'mixed') {
+        await printFromList.waitFor()
+        assert.deepEqual(await rows.locator('td:first-child').allTextContents(), ['未完了', '未完了', '未完了', '完了'])
+        assert.equal(await printFromList.count(), 1, 'Only an incomplete standard flexcon row has a print action')
+        await printFromList.click()
+        await modal.waitFor()
+        assert.equal(await page.locator('.producer-inspection-page').count(), 0)
+        assert.equal(await modal.getByLabel('開始№', { exact: true }).inputValue(), '1')
+        assert.equal(await modal.getByLabel('枚数', { exact: true }).inputValue(), '2')
+        await range(2, 2)
+        await modal.getByRole('button', { name: 'PDFを作成', exact: true }).click()
+        await modal.getByText('開始№以降の印刷対象は1枚です。枚数を1以下にしてください。').waitFor()
+        await range(2, 1)
+        await modal.getByRole('button', { name: 'PDFを作成', exact: true }).click()
+        await modal.getByText('1ページのPDFを作成しました', { exact: true }).waitFor()
+        assert.deepEqual(mutations, [], 'PDF generation does not mark the certificate printed')
+        await modal.getByRole('button', { name: '印刷完了', exact: true }).click()
+        await modal.waitFor({ state: 'hidden' })
+        assert.deepEqual(mutations.splice(0), [{ resource: 'rpc/flexcon_mark_certificates_printed', args: { p_worker_id: 'tester', p_flexcon_ids: ['f2'] } }])
+        await printFromList.waitFor()
+        dialogs.length = 0
+      }
+      await rows.first().locator('td').nth(5).click()
+      await page.locator('.producer-inspection-page').waitFor()
       await open()
       if (scenario === 'changed-only') {
         assert.equal(await modal.getByLabel('開始№', { exact: true }).inputValue(), '1')
