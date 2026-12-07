@@ -215,9 +215,17 @@ try {
       assert.equal(await table.isVisible(), false)
       assert.equal(await printSheet.locator('thead').evaluate(el => getComputedStyle(el).display), 'table-header-group')
       assert.equal(await printSheet.locator('tbody tr').count(), records.length - 1)
+      assert.equal(await printSheet.locator('table').evaluate(el => getComputedStyle(el).borderCollapse), 'separate')
+      assert.equal(await printSheet.locator('th').last().evaluate(el => getComputedStyle(el).borderTopWidth), '1px')
+      assert.equal(await printSheet.locator('tbody td').first().evaluate(el => getComputedStyle(el).borderLeftWidth), '1px')
       for (const landscape of [false, true]) {
         const orientation = landscape ? 'landscape' : 'portrait'
-        const pdf = await PDFDocument.load(await page.pdf({ format: 'A4', landscape, preferCSSPageSize: true }))
+        const pdfBytes = await page.pdf({ format: 'A4', landscape, preferCSSPageSize: true })
+        if (process.env.QA_ARTIFACTS) {
+          fs.mkdirSync(process.env.QA_ARTIFACTS, { recursive: true })
+          fs.writeFileSync(path.join(process.env.QA_ARTIFACTS, 'authorization-' + width + '-' + orientation + '.pdf'), pdfBytes)
+        }
+        const pdf = await PDFDocument.load(pdfBytes)
         assert.ok(pdf.getPageCount() >= 3)
         const [expectedWidth, expectedHeight] = landscape ? [841.89, 595.28] : [595.28, 841.89]
         for (const [index, pdfPage] of pdf.getPages().entries()) {

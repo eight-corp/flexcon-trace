@@ -763,6 +763,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         {filtered.length === 0 && <div className="empty-state">委任状情報がありません</div>}
       </div>
       {createPortal(<section className="authorization-print-sheet" aria-label="委任状一覧の印刷用紙">
+        <style media="print">{'@page { margin: 10mm; }'}</style>
         <h1>委任状一覧</h1>
         <p>{filtered.length.toLocaleString()}件</p>
         <table>

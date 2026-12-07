@@ -590,11 +590,12 @@
   .authorization-print-sheet { display: block; color: #111; font-size: 9pt; line-height: 1.35; }
   .authorization-print-sheet h1 { margin: 0 0 2mm; font-size: 15pt; }
   .authorization-print-sheet p { margin: 0 0 3mm; }
-  .authorization-print-sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  .authorization-print-sheet table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
   .authorization-print-sheet thead { display: table-header-group; }
   .authorization-print-sheet tr { break-inside: avoid; }
-  .authorization-print-sheet th, .authorization-print-sheet td { border: 0.2mm solid #777; padding: 1.1mm; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .authorization-print-sheet th { text-align: center; }
+  .authorization-print-sheet th, .authorization-print-sheet td { border-right: 1px solid #555; border-bottom: 1px solid #555; padding: 1.1mm; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .authorization-print-sheet th { border-top: 1px solid #555; text-align: center; }
+  .authorization-print-sheet :is(th, td):first-child { border-left: 1px solid #555; }
   .authorization-print-sheet col.authorization_no { width: 5%; }
   .authorization-print-sheet col.full_name { width: 14%; }
   .authorization-print-sheet col.address { width: 30%; }
