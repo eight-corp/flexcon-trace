@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, Printer, X } from 'lucide-react'
+import { Printer, X } from 'lucide-react'
 import { loadAllRows } from '../lib/loadAllRows'
 import { supabase } from '../lib/supabase'
 import { isInspectionResultComplete } from '../lib/inspectionResult'
@@ -26,8 +26,10 @@ function errorText(error: unknown) {
 export function InspectionDocumentDialog({ authorization, kind, workerId, onClose, onPrinted }: Props) {
   const title = INSPECTION_DOCUMENT_NAMES[kind]
   const dialogRef = useRef<HTMLDialogElement>(null)
-  const pdfOpened = useRef(false)
+  const previewRef = useRef<HTMLIFrameElement>(null)
   const [preview, setPreview] = useState<Preview>({ state: 'loading' })
+  const [previewLoaded, setPreviewLoaded] = useState(false)
+  const [printStarted, setPrintStarted] = useState(false)
   const [recording, setRecording] = useState(false)
   const [printError, setPrintError] = useState('')
 
@@ -67,16 +69,12 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
     })()
     return () => {
       request.abort()
-      if (url) {
-        const pdfUrl = url
-        if (pdfOpened.current) window.setTimeout(() => URL.revokeObjectURL(pdfUrl), 300_000)
-        else URL.revokeObjectURL(pdfUrl)
-      }
+      if (url) URL.revokeObjectURL(url)
     }
   }, [authorization, kind, title])
 
   const markPrinted = async () => {
-    if (preview.state !== 'ready' || recording) return
+    if (preview.state !== 'ready' || !printStarted || recording) return
     setRecording(true)
     setPrintError('')
     try {
@@ -92,6 +90,22 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
       setPrintError(errorText(error))
     } finally {
       setRecording(false)
+    }
+  }
+
+  const openPrintDialog = () => {
+    const printWindow = previewRef.current?.contentWindow
+    if (!previewLoaded || !printWindow) {
+      setPrintError('PDFの読み込みが終わってから印刷してください。')
+      return
+    }
+    try {
+      printWindow.focus()
+      printWindow.print()
+      setPrintStarted(true)
+      setPrintError('')
+    } catch (error) {
+      setPrintError(errorText(error))
     }
   }
 
@@ -112,14 +126,14 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
     </div>}
     {preview.state === 'ready' && <>
       <div className="inspection-print-controls">
-        <p>{preview.pageCount}ページ。PDF画面で印刷し、完了したら「印刷完了」を押してください。</p>
+        <p>{preview.pageCount}ページ。「印刷ダイアログを開く」から印刷し、完了したら「印刷完了」を押してください。</p>
         <div className="modal-actions">
-          <a className="secondary-button" href={preview.url} target="_blank" rel="noopener" onClick={() => { pdfOpened.current = true }}><ExternalLink size={18} />PDFを開いて印刷</a>
-          <button className="primary-button" type="button" onClick={() => void markPrinted()} disabled={recording}><Printer size={18} />{recording ? '記録中...' : '印刷完了'}</button>
+          <button className="secondary-button" type="button" onClick={openPrintDialog} disabled={!previewLoaded || recording}><Printer size={18} />印刷ダイアログを開く</button>
+          {printStarted && <button className="primary-button" type="button" onClick={() => void markPrinted()} disabled={recording}><Printer size={18} />{recording ? '記録中...' : '印刷完了'}</button>}
         </div>
         {printError && <p className="inline-error" role="alert">{printError}</p>}
       </div>
-      <iframe className="inspection-print-preview" src={preview.url} title={`${title}のプレビュー`} />
+      <iframe ref={previewRef} className="inspection-print-preview" src={preview.url} title={`${title}のプレビュー`} onLoad={() => setPreviewLoaded(true)} />
     </>}
   </dialog>
 }
