@@ -20,7 +20,7 @@ try {
         insert into workers values ('tester');
         create function flexcon_require_active_worker(text) returns workers language sql
         as $$ select w from workers w where worker_id=$1 $$;`)
-      for (const migration of ['202609020004_authorizations.sql', '202609020005_authorization_excel_import.sql', '202609020006_authorization_validation.sql', '202610070001_authorization_name_address_duplicate.sql']) {
+      for (const migration of ['202609020004_authorizations.sql', '202609020005_authorization_excel_import.sql', '202609020006_authorization_validation.sql', '202610070001_authorization_name_address_duplicate.sql', '202612140001_authorization_received.sql']) {
         await db.exec(fs.readFileSync(`supabase/migrations/${migration}`, 'utf8'))
       }
       await db.exec(`insert into flexcon_authorizations(authorization_no,full_name,address,created_by_worker_id)
@@ -124,6 +124,7 @@ try {
       await dialog.getByLabel('電話番号', { exact: true }).fill('0123-45-6789')
       await dialog.getByLabel('備考', { exact: true }).fill('編集ボタンから更新')
       await dialog.getByRole('switch', { name: '種子購入伝票', exact: true }).click()
+      await dialog.getByRole('switch', { name: '委任状受領', exact: true }).click()
       if (artifacts) {
         fs.mkdirSync(artifacts, { recursive: true })
         await page.screenshot({ path: path.join(artifacts, `authorization-edit-dialog-${width}.png`) })
@@ -136,6 +137,7 @@ try {
       assert.equal(edited.phone, '0123-45-6789')
       assert.equal(edited.notes, '編集ボタンから更新')
       assert.equal(edited.seed_purchase_slip, true)
+      assert.equal(edited.authorization_received, true)
       assert.equal((await db.query("select address from flexcon_authorizations where authorization_no='1'")).rows[0].address, '青森県十和田市1-2')
       await edit.click()
       await dialog.getByLabel('電話番号', { exact: true }).fill('0987-65-4321')

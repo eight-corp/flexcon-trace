@@ -49,6 +49,7 @@ type ImportRecord = {
 type FormState = {
   authorization_no: string
   full_name: string
+  authorization_received: boolean
   seed_purchase_slip: boolean
   farming_plan: boolean
   address: string
@@ -60,11 +61,12 @@ type FormState = {
   notes: string
 }
 
-type EditableTextField = Exclude<keyof FormState, 'seed_purchase_slip' | 'farming_plan'>
-type EditableFlagField = 'seed_purchase_slip' | 'farming_plan'
+type EditableFlagField = 'authorization_received' | 'seed_purchase_slip' | 'farming_plan'
+type EditableTextField = Exclude<keyof FormState, EditableFlagField>
 const EMPTY_FORM: FormState = {
   authorization_no: '',
   full_name: '',
+  authorization_received: false,
   seed_purchase_slip: false,
   farming_plan: false,
   address: '',
@@ -373,6 +375,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     setForm({
       authorization_no: record.authorization_no,
       full_name: record.full_name,
+      authorization_received: record.authorization_received ?? false,
       seed_purchase_slip: record.seed_purchase_slip,
       farming_plan: record.farming_plan,
       address: record.address ?? '',
@@ -399,6 +402,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     const { error } = await supabase.rpc('flexcon_update_authorization', {
       ...authorizationArgs(updatedRecord),
       p_authorization_id: record.id,
+      ...(field === 'authorization_received' ? { p_authorization_received: updatedRecord.authorization_received } : {}),
     })
 
     if (error) {
@@ -452,6 +456,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       p_worker_id: workerId,
       p_authorization_no: form.authorization_no.trim(),
       p_full_name: fullName,
+      p_authorization_received: form.authorization_received,
       p_seed_purchase_slip: form.seed_purchase_slip,
       p_farming_plan: form.farming_plan,
       p_address: form.address.trim() || null,
@@ -497,6 +502,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         p_worker_id: workerId,
         p_authorization_no: rowForm.authorization_no.trim(),
         p_full_name: fullName,
+        p_authorization_received: rowForm.authorization_received,
         p_seed_purchase_slip: rowForm.seed_purchase_slip,
         p_farming_plan: rowForm.farming_plan,
         p_address: rowForm.address.trim() || null,
@@ -672,6 +678,14 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 <td className="authorization-purchase-cell">{authorizationColumnValue(record, 'purchase_status', inspectionTargetAuthorizationIds)}</td>
                 <td className="flag-cell">
                   <ToggleSwitch
+                    checked={record.authorization_received ?? false}
+                    label={`${record.authorization_no} 委任状受領`}
+                    onChange={() => void toggleInlineFlag(record, 'authorization_received')}
+                    disabled={busy}
+                  />
+                </td>
+                <td className="flag-cell">
+                  <ToggleSwitch
                     checked={record.seed_purchase_slip}
                     label={`${record.authorization_no} 種子購入伝票`}
                     onChange={() => void toggleInlineFlag(record, 'seed_purchase_slip')}
@@ -722,6 +736,13 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               <td className="authorization-no">{rowInput('authorization_no')}</td>
               <td className="authorization-name">{rowInput('full_name')}</td>
               <td className="authorization-purchase-cell" />
+              <td className="flag-cell">
+                <ToggleSwitch
+                  checked={rowForm.authorization_received}
+                  label="新規委任状 委任状受領"
+                  onChange={() => setRowForm((current) => ({ ...current, authorization_received: !current.authorization_received }))}
+                />
+              </td>
               <td className="flag-cell">
                 <ToggleSwitch
                   checked={rowForm.seed_purchase_slip}
@@ -791,6 +812,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               </div>
 
               <div className="authorization-flags">
+                <div className="switch-field"><span>委任状受領</span><ToggleSwitch checked={form.authorization_received} label="委任状受領" onChange={() => setForm((current) => ({ ...current, authorization_received: !current.authorization_received }))} /></div>
                 <div className="switch-field"><span>種子購入伝票</span><ToggleSwitch checked={form.seed_purchase_slip} label="種子購入伝票" onChange={() => setForm((current) => ({ ...current, seed_purchase_slip: !current.seed_purchase_slip }))} /></div>
                 <div className="switch-field"><span>営農計画書</span><ToggleSwitch checked={form.farming_plan} label="営農計画書" onChange={() => setForm((current) => ({ ...current, farming_plan: !current.farming_plan }))} /></div>
               </div>

@@ -9,7 +9,11 @@ const records = [
 ]
 
 test('authorization columns cover every displayed data field', () => {
-  assert.equal(AUTHORIZATION_COLUMNS.length, 12)
+  assert.equal(AUTHORIZATION_COLUMNS.length, 13)
+  const keys = AUTHORIZATION_COLUMNS.map(({ key }) => key)
+  assert.equal(keys[keys.indexOf('seed_purchase_slip') - 1], 'authorization_received')
+  assert.equal(authorizationColumnValue({ ...records[0], authorization_received: false }, 'authorization_received'), '未受領')
+  assert.equal(authorizationColumnValue({ ...records[0], authorization_received: true }, 'authorization_received'), '受領済み')
   assert.equal(AUTHORIZATION_COLUMNS[2].key, 'purchase_status')
   assert.equal(authorizationColumnValue(records[0], 'address'), '')
   assert.equal(authorizationColumnValue(records[0], 'seed_purchase_slip'), 'なし')

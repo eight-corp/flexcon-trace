@@ -72,6 +72,7 @@ export type AuthorizationRecord = {
   id: string
   authorization_no: string
   full_name: string
+  authorization_received: boolean
   seed_purchase_slip: boolean
   farming_plan: boolean
   address: string | null

@@ -630,7 +630,7 @@
 .memo-body-field { display: grid; gap: 6px; font-weight: 700; }
 .memo-body-field textarea { width: 100%; min-height: 220px; resize: vertical; font-weight: 400; }
 .memo-full-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
-.authorization-table { width: 1762px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.authorization-table { width: 1846px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .authorization-table th, .authorization-table td { padding: 5px 5px; border-bottom: 1px solid var(--line); border-right: 1px solid #e5e8e5; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
 .authorization-table th.authorization-filter-heading { padding: 0; }
 .authorization-filter-heading .shipment-column-heading { grid-template-columns: minmax(0, 1fr) 24px; }
@@ -638,14 +638,14 @@
 .authorization-filter-heading .shipment-column-sort > svg { position: static; flex: 0 0 14px; }
 .authorization-table th:nth-child(1) { width: 60px; }
 .authorization-table th:nth-child(2) { width: 150px; }
-.authorization-table th:nth-child(3), .authorization-table th:nth-child(4), .authorization-table th:nth-child(5) { width: 84px; }
-.authorization-table th:nth-child(8) { width: 230px; }
-.authorization-table th:nth-child(9) { width: 70px; }
-.authorization-table th:nth-child(10) { width: 100px; }
-.authorization-table th:nth-child(11) { width: 115px; }
-.authorization-table th:nth-child(12) { width: 110px; }
-.authorization-table th:nth-child(13) { width: 125px; }
-.authorization-table th:nth-child(14) { width: 160px; }
+.authorization-table th:nth-child(n+3):nth-child(-n+6) { width: 84px; }
+.authorization-table th:nth-child(9) { width: 230px; }
+.authorization-table th:nth-child(10) { width: 70px; }
+.authorization-table th:nth-child(11) { width: 100px; }
+.authorization-table th:nth-child(12) { width: 115px; }
+.authorization-table th:nth-child(13) { width: 110px; }
+.authorization-table th:nth-child(14) { width: 125px; }
+.authorization-table th:nth-child(15) { width: 160px; }
 .authorization-table th.authorization-register-header { width: 90px; }
 .authorization-table .authorization-print-column { width: 150px; text-align: center; }
 .authorization-table .authorization-print-action { padding: 0; }

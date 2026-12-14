@@ -5,6 +5,7 @@ export const AUTHORIZATION_COLUMNS = [
   { key: 'authorization_no', label: '№' },
   { key: 'full_name', label: '氏名' },
   { key: 'purchase_status', label: '仕入れ' },
+  { key: 'authorization_received', label: '委任状受領' },
   { key: 'seed_purchase_slip', label: '種子購入伝票' },
   { key: 'farming_plan', label: '営農計画書' },
   { key: 'address', label: '住所' },
@@ -25,6 +26,7 @@ const EMPTY_PURCHASE_IDS: ReadonlySet<string> = new Set()
 
 export function authorizationColumnValue(record: AuthorizationRecord, key: AuthorizationColumn, purchaseIds: ReadonlySet<string> | null = EMPTY_PURCHASE_IDS): string {
   if (key === 'purchase_status') return purchaseIds === null ? '確認不可' : purchaseIds.has(record.id) ? 'あり' : 'なし'
+  if (key === 'authorization_received') return record[key] ? '受領済み' : '未受領'
   if (key === 'seed_purchase_slip' || key === 'farming_plan') return record[key] ? 'あり' : 'なし'
   return record[key] ?? ''
 }
@@ -39,8 +41,8 @@ export function selectAuthorizations(items: AuthorizationRecord[], filters: Auth
   return [...rows].sort((left, right) => {
     const comparison = sort.key === 'purchase_status'
       ? Number(purchaseIds?.has(left.id) ?? false) - Number(purchaseIds?.has(right.id) ?? false)
-      : sort.key === 'seed_purchase_slip' || sort.key === 'farming_plan'
-        ? Number(left[sort.key]) - Number(right[sort.key])
+      : sort.key === 'authorization_received' || sort.key === 'seed_purchase_slip' || sort.key === 'farming_plan'
+        ? Number(Boolean(left[sort.key])) - Number(Boolean(right[sort.key]))
         : AUTHORIZATION_NO_COLLATOR.compare(authorizationColumnValue(left, sort.key, purchaseIds), authorizationColumnValue(right, sort.key, purchaseIds))
     return sort.direction === 'asc' ? comparison : -comparison
   })
