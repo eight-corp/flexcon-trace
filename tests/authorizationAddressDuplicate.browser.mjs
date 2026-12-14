@@ -25,6 +25,7 @@ try {
       }
       await db.exec(`insert into flexcon_authorizations(authorization_no,full_name,address,created_by_worker_id)
         values ('1','山田太郎','青森県十和田市1-2','tester');`)
+      await db.exec(fs.readFileSync('supabase/migrations/202612140002_set_authorization_flag.sql', 'utf8'))
       await context.addInitScript(() => localStorage.setItem('business.session.v1', 'mock-session'))
       await context.route('**/*', route => route.abort())
       await context.route('https://authorization-address.test/**', route => {
@@ -44,6 +45,11 @@ try {
             body = {}
           } else if (resource === 'flexcon_authorizations') {
             body = (await db.query('select * from flexcon_authorizations')).rows
+          } else if (resource === 'rpc/flexcon_set_authorization_flag') {
+            const { p_worker_id, p_authorization_id, p_field, p_checked } = route.request().postDataJSON()
+            await new Promise(resolve => setTimeout(resolve, 250))
+            await db.query('select flexcon_set_authorization_flag($1,$2,$3,$4)', [p_worker_id, p_authorization_id, p_field, p_checked])
+            body = null
           } else if (['rpc/flexcon_add_authorization', 'rpc/flexcon_update_authorization'].includes(resource)) {
             if (resource === 'rpc/flexcon_update_authorization' && failNextUpdate) {
               failNextUpdate = false
@@ -149,6 +155,19 @@ try {
       await dialog.getByRole('button', { name: '保存', exact: true }).click()
       await dialog.waitFor({ state: 'detached' })
       assert.equal(writes, 4)
+
+      const flagLabels = ['委任状受領', '種子購入伝票', '営農計画書']
+      await page.evaluate((labels) => {
+        for (const label of labels) {
+          document.querySelector(`button[role="switch"][aria-label="1 ${label}"]`).click()
+        }
+      }, flagLabels)
+      for (const label of flagLabels) {
+        assert.equal(await page.getByRole('switch', { name: `1 ${label}`, exact: true }).getAttribute('aria-checked'), 'true')
+      }
+      await page.waitForFunction(() => !document.querySelector('button[aria-label="委任状№1を編集"]').disabled)
+      const flags = (await db.query("select authorization_received, seed_purchase_slip, farming_plan from flexcon_authorizations where authorization_no='1'")).rows[0]
+      assert.deepEqual(flags, { authorization_received: true, seed_purchase_slip: true, farming_plan: true })
 
       // Import follows the same database rule and remains atomic on duplicates.
       const imported = [{ authorization_no: '4', full_name: '山田太郎', address: '青森県十和田市9-10' }]

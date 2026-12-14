@@ -197,7 +197,10 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [rowForm, setRowForm] = useState<FormState>(EMPTY_FORM)
-  const [busy, setBusy] = useState(false)
+  const [saving, setBusy] = useState(false)
+  const [pendingFlags, setPendingFlags] = useState(new Map<string, { checked: boolean }>())
+  const flagSaveQueue = useRef(Promise.resolve())
+  const busy = saving || pendingFlags.size > 0
   const [importOpen, setImportOpen] = useState(false)
   const [importFileName, setImportFileName] = useState('')
   const [importRecords, setImportRecords] = useState<ImportRecord[]>([])
@@ -352,21 +355,6 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     }))
   }
 
-  const authorizationArgs = (record: AuthorizationRecord) => ({
-    p_worker_id: workerId,
-    p_authorization_no: record.authorization_no.trim(),
-    p_full_name: record.full_name.trim(),
-    p_seed_purchase_slip: record.seed_purchase_slip,
-    p_farming_plan: record.farming_plan,
-    p_address: record.address?.trim() || null,
-    p_prefecture: record.prefecture?.trim() || null,
-    p_municipality: record.municipality?.trim() || null,
-    p_phone: record.phone?.trim() || null,
-    p_crop_type: record.crop_type?.trim() || null,
-    p_feed_rice_variety: record.feed_rice_variety?.trim() || null,
-    p_notes: record.notes?.trim() || null,
-  })
-
   const beginEdit = (record: AuthorizationRecord) => {
     if (busy) return
     rememberListPosition()
@@ -394,24 +382,39 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     rememberListPosition()
     onOpenInspections(record.id)
   }
-  const toggleInlineFlag = async (record: AuthorizationRecord, field: EditableFlagField) => {
-    if (busy) return
-    const updatedRecord = { ...record, [field]: !record[field] }
-    setBusy(true)
-    setNotice(null)
-    const { error } = await supabase.rpc('flexcon_update_authorization', {
-      ...authorizationArgs(updatedRecord),
-      p_authorization_id: record.id,
-      ...(field === 'authorization_received' ? { p_authorization_received: updatedRecord.authorization_received } : {}),
-    })
+  const inlineFlagChecked = (record: AuthorizationRecord, field: EditableFlagField) =>
+    pendingFlags.get(`${record.id}:${field}`)?.checked ?? Boolean(record[field])
 
-    if (error) {
-      setNotice({ type: 'error', text: error.message })
-    } else {
-      setNotice({ type: 'success', text: '委任状情報を更新しました。' })
-      setVersion((value) => value + 1)
-    }
-    setBusy(false)
+  const toggleInlineFlag = (record: AuthorizationRecord, field: EditableFlagField) => {
+    if (saving) return
+    const key = `${record.id}:${field}`
+    const change = { checked: !inlineFlagChecked(record, field) }
+    setPendingFlags((current) => new Map(current).set(key, change))
+    if (!pendingFlags.size) setNotice(null)
+
+    flagSaveQueue.current = flagSaveQueue.current.then(async () => {
+      try {
+        const { error } = await supabase.rpc('flexcon_set_authorization_flag', {
+          p_worker_id: workerId,
+          p_authorization_id: record.id,
+          p_field: field,
+          p_checked: change.checked,
+        })
+        if (error) throw error
+        setItems((current) => current.map((item) => item.id === record.id ? { ...item, [field]: change.checked } : item))
+      } catch (error) {
+        const label = AUTHORIZATION_COLUMNS.find((column) => column.key === field)?.label
+        const reason = error && typeof error === 'object' && 'message' in error ? String(error.message) : '通信状態を確認してください。'
+        setNotice({ type: 'error', text: `委任状№${record.authorization_no}の「${label}」を保存できませんでした。${reason}` })
+      } finally {
+        setPendingFlags((current) => {
+          if (current.get(key) !== change) return current
+          const remaining = new Map(current)
+          remaining.delete(key)
+          return remaining
+        })
+      }
+    })
   }
 
   const deleteAuthorization = async (record: AuthorizationRecord) => {
@@ -678,24 +681,26 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 <td className="authorization-purchase-cell">{authorizationColumnValue(record, 'purchase_status', inspectionTargetAuthorizationIds)}</td>
                 <td className="flag-cell">
                   <ToggleSwitch
-                    checked={record.authorization_received ?? false}
+                    checked={inlineFlagChecked(record, 'authorization_received')}
                     label={`${record.authorization_no} 委任状受領`}
                     onChange={() => void toggleInlineFlag(record, 'authorization_received')}
-                    disabled={busy}
+                    disabled={saving}
                   />
                 </td>
                 <td className="flag-cell">
                   <ToggleSwitch
-                    checked={record.seed_purchase_slip}
+                    checked={inlineFlagChecked(record, 'seed_purchase_slip')}
                     label={`${record.authorization_no} 種子購入伝票`}
                     onChange={() => void toggleInlineFlag(record, 'seed_purchase_slip')}
+                    disabled={saving}
                   />
                 </td>
                 <td className="flag-cell">
                   <ToggleSwitch
-                    checked={record.farming_plan}
+                    checked={inlineFlagChecked(record, 'farming_plan')}
                     label={`${record.authorization_no} 営農計画書`}
                     onChange={() => void toggleInlineFlag(record, 'farming_plan')}
+                    disabled={saving}
                   />
                 </td>
                 {PRINT_COLUMNS.map((kind) => <td key={kind} className="authorization-print-column authorization-print-action">
