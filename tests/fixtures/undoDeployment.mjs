@@ -1,4 +1,5 @@
 export function undoDeploymentSql(migration) {
+  migration = migration.replace(/^(?:[ \t]*(?:--[^\r\n]*)?\r?\n)*/, '')
   if (!/^begin;\s/.test(migration) || !/commit;\s*$/.test(migration)) throw new Error('Expected a standalone migration transaction')
   const body = migration.replace(/^begin;\s*/, '').replace(/commit;\s*$/, '')
   return `begin;

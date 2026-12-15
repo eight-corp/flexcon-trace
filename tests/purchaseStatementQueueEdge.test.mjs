@@ -10,22 +10,45 @@ test('queue edge saves images before AI, authenticates every action, retries upl
   try {
     await db.exec(fs.readFileSync('supabase/migrations/202611140001_purchase_statement_queue.sql', 'utf8'))
     await db.exec(fs.readFileSync('supabase/migrations/202611200003_purchase_statement_reader_name.sql', 'utf8'))
+    await db.exec(`create function public.business_login_users(text) returns jsonb language sql as $$
+      select coalesce(jsonb_agg(jsonb_build_object('workerName', worker_name)), '[]'::jsonb)
+      from public.workers where active and $1 = 'purchase_statements'
+    $$`)
+    await db.exec("update public.workers set worker_name = 'Reviewer Example' where worker_id = 'reviewer'")
+    await db.exec(fs.readFileSync('supabase/migrations/202612150001_purchase_statement_document_recipient.sql', 'utf8'))
     const secret = (await db.query('select secret from flexcon_queue_private.settings')).rows[0].secret
-    const objects = new Map(), tasks = [], calls = []
+    const objects = new Map(), tasks = [], calls = [], logs = []
     let handler, failPayload = true, providerFailure, failSave = false
+    let documentRecipient = ' Ｒｅｖｉｅｗｅｒ '
+    let documentIssuer = '見本仕入先'
     const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
     const fetchMock = async (input, options = {}) => {
       const url = new URL(input), body = options.body && typeof options.body === 'string' ? JSON.parse(options.body) : null
       calls.push({ url, options, body })
       if (url.hostname === 'generativelanguage.googleapis.com') {
-        if (typeof providerFailure === 'number') return json({ error: { message: 'test provider failure; private sentinel' } }, providerFailure)
+        if (typeof providerFailure === 'number') {
+          const status = providerFailure === 402 ? 'RESOURCE_EXHAUSTED' : 'private sentinel'
+          return json({ error: { status, message: 'test provider failure; private sentinel', details: [
+            { reason: 'private sentinel' },
+            { reason: providerFailure === 429 ? 'RATE_LIMIT_EXCEEDED' : 'private sentinel', metadata: { account: 'private sentinel' } },
+          ] } }, providerFailure)
+        }
         if (providerFailure === 'timeout') throw new DOMException('private sentinel', 'TimeoutError')
         if (providerFailure === 'network') throw new TypeError('private sentinel')
         if (providerFailure === 'invalid') return json({ candidates: [{ content: { parts: [{ text: '<private sentinel>' }] } }] })
         if (providerFailure === 'empty') return json({})
         if (providerFailure === 'blocked') return json({ promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'private sentinel' } })
         const taxOnly = !body.generationConfig.responseSchema.properties.lines
-        const result = taxOnly ? { tax_treatment: 'inclusive' } : { ...validHeader('EDGE'), lines: providerFailure === 'no-lines' ? [] : [...validItems(), { ...validItems()[0], crop_year: '', product_name: '免税', amount: 30 }], warnings: ['確認事項'] }
+        const [item] = validItems()
+        const lines = [
+          { ...item, product_name: 'にんにくAB2L（13c）' },
+          { product_name: '（1c.16k）' },
+          { ...item, origin: '', crop_year: '', product_name: '（1c.16k）', quantity: 36, unit: 'kg' },
+          { ...item, crop_year: '', product_name: '免税', amount: 30 },
+        ]
+        const result = taxOnly ? { tax_treatment: 'inclusive' } : { ...validHeader('EDGE'), document_recipient: documentRecipient,
+          document_addressee: '見本宛先株式会社', issuer: documentIssuer,
+          lines: providerFailure === 'no-lines' ? [] : lines, warnings: ['確認事項'] }
         return json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] })
       }
       if (url.pathname.startsWith('/rest/v1/rpc/')) {
@@ -48,7 +71,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       throw new Error(`Unexpected fetch: ${input}`)
     }
     const globals = { Request, Response, Uint8Array, atob, Date, Set, Error, crypto, TextEncoder, AbortSignal, DOMException,
-      console: { warn() {}, error() {} }, fetch: fetchMock,
+      console: { info: (...args) => logs.push(args), warn: (...args) => logs.push(args), error: (...args) => logs.push(args) }, fetch: fetchMock,
       Deno: { env: { get: key => key === 'SUPABASE_URL' ? 'https://supabase.test' : key === 'GEMINI_MODEL' || key === 'GEMINI_FALLBACK_MODEL' ? undefined : 'test-secret' }, serve: callback => { handler = callback } },
       EdgeRuntime: { waitUntil: task => tasks.push(task) } }
     const engineExports = {}
@@ -59,7 +82,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const invoke = (body, actor = 'reader', workerSecret = '') => handler(new Request('https://edge.test', { method: 'POST',
       headers: workerSecret ? { 'x-queue-secret': workerSecret } : { apikey: 'test', authorization: 'Bearer test', 'x-business-session': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
     const id = crypto.randomUUID()
-    const enqueue = { action: 'enqueue', jobId: id, image: { imageBase64: '/9j/', mimeType: 'image/jpeg', taxRegionBase64: '/9j/', detailRegionBase64: '/9j/', productMasterNames: ['青天のへきれき'], originMasterNames: ['青森'] } }
+    const enqueue = { action: 'enqueue', jobId: id, image: { imageBase64: '/9j/', mimeType: 'image/jpeg', headerRegionBase64: '/9j/', taxRegionBase64: '/9j/', detailRegionBase64: '/9j/', productMasterNames: ['青天のへきれき'], originMasterNames: ['青森'] } }
     const denied = await invoke(enqueue, 'viewer')
     assert.equal(denied.status, 400)
     assert.equal((await denied.json()).reason, 'access_denied')
@@ -85,16 +108,28 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const draft = (await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' }))[0]
     assert.equal(draft.id, id)
     assert.equal(draft.created_by_worker_id, 'reader')
-    assert.equal(draft.recipient, 'Reader', 'Use the original logged-in reader rather than the OCR name or reviewer')
+    assert.equal(draft.recipient, 'Reviewer Example', 'Use the registered name that matches the surname read from the form')
+    assert.equal((await db.query("select header ?| array['document_recipient','document_addressee'] as stored from flexcon_purchase_statement_drafts where id = $1", [id])).rows[0].stored, false)
     assert.equal(draft.tax_treatment, 'inclusive')
-    assert.equal(draft.items[1].amount, -30)
-    assert.equal(draft.items[1].crop_year, '2026')
+    assert.equal(draft.issuer, '見本仕入先')
+    assert.equal(draft.items.length, 3)
+    assert.deepEqual(draft.items.map(item => item.product_name), ['にんにくAB2L', 'にんにくAB2L', '免税'])
+    assert.equal(Number(draft.items[1].quantity), 36)
+    assert.equal(draft.items[1].unit, 'kg')
+    assert.equal(draft.items[2].amount, -30)
+    assert.equal(draft.items[2].crop_year, '2026')
+    assert.ok(draft.items.every(item => !item.package_type))
     assert.ok(draft.warnings.includes('確認事項'))
     const providerCalls = calls.filter(call => call.url.hostname === 'generativelanguage.googleapis.com')
-    const prompt = providerCalls.find(call => call.body.generationConfig.responseSchema.properties.lines).body.contents[0].parts[0].text
-    for (const rule of ['数量列', '仕入先', '品名マスタ候補', '青天のへきれき', '訂正後の数字', '角張った囲み', '和暦']) assert.ok(prompt.includes(rule))
-    const schema = providerCalls.find(call => call.body.generationConfig.responseSchema.properties.lines).body.generationConfig.responseSchema
-    assert.equal(Object.hasOwn(schema.properties, 'recipient'), false)
+    const statementRequest = providerCalls.find(call => call.body.generationConfig.responseSchema.properties.lines).body
+    const [prompt, , , headerPrompt] = statementRequest.contents[0].parts
+    for (const rule of ['数量列', '仕入先', '欄名の印刷がない', '荷姿は出力しない', '品名マスタ候補', '青天のへきれき', '訂正後の数字', '角張った囲み', '和暦',
+      '「担当者」と「様」の間', '名字だけを読む', '明細表の下、「消費税額等」', '直前の品名の共通部分']) assert.ok(prompt.text.includes(rule))
+    assert.match(headerPrompt.text, /No\..*の下.*登録番号.*の上/)
+    const schema = statementRequest.generationConfig.responseSchema
+    assert.ok(schema.required.includes('document_recipient'))
+    assert.equal(Object.hasOwn(schema.properties.lines.items.properties, 'package_type'), false)
+    assert.equal(schema.properties.lines.items.required.includes('package_type'), false)
     assert.equal((await invoke({ action: 'signed-url', jobId: id }, 'viewer')).status, 200)
     const failsWith = async (pattern, changeStored) => {
       const failedId = crypto.randomUUID()
@@ -107,21 +142,59 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       assert.equal(failed.status, 'failed')
       assert.match(failed.last_error, pattern)
       assert.doesNotMatch(failed.last_error, /private sentinel|test-secret/)
-      return failed
+      const failureLog = logs.find(([event, record]) => event === 'Purchase statement job failed' && record.jobId === failedId)?.[1]
+      assert.match(failureLog?.attemptId, /^[\da-f-]{36}$/)
+      return logs.filter(([event, record]) => event === 'Gemini request failed' && record.jobId === failedId).map(([, record]) => {
+        assert.equal(record.attemptId, failureLog.attemptId)
+        assert.equal(record.provider, 'gemini')
+        assert.ok(record.elapsedMs >= 0)
+        return record
+      })
     }
     for (const [failure,pattern] of [
-      [503, /一時的に応答できません/], [429, /利用上限/], [403, /認証またはモデル設定/], [400, /解析要求を受け付け/],
+      [503, /一時的に応答できません/], [429, /利用上限/], [403, /認証またはモデル設定/],
+      [400, /解析要求を受け付け/], [402, /解析要求を受け付け/],
       ['network', /通信に失敗/], ['timeout', /時間内に完了/], ['no-lines', /明細を1行も/],
       ['invalid', /返された結果を処理できません/], ['empty', /読取結果が返りません/], ['blocked', /制限により結果/],
     ]) {
       providerFailure = failure
-      await failsWith(pattern)
+      const attempts = await failsWith(pattern)
+      if (typeof failure === 'number') {
+        assert.ok(attempts.every(attempt => attempt.httpStatus === failure))
+        assert.deepEqual(attempts.filter(attempt => attempt.stage === 'statement').map(attempt => attempt.modelAttempt),
+          [429, 503].includes(failure) ? [1, 2] : [1])
+        assert.ok(attempts.some(attempt => attempt.stage === 'tax_treatment'))
+        assert.ok(attempts.every(attempt => attempt.errorStatus === (failure === 402 ? 'RESOURCE_EXHAUSTED' : undefined)))
+        assert.ok(attempts.every(attempt => attempt.errorReason === (failure === 429 ? 'RATE_LIMIT_EXCEEDED' : undefined)))
+      }
     }
+    assert.ok(logs.some(([event, record]) => event === 'Purchase statement job completed' && record.jobId === id))
+    assert.doesNotMatch(JSON.stringify(logs), /private sentinel|test-secret|Bearer test|\/9j\/|青天のへきれき|"EDGE"/)
     providerFailure = undefined
     await failsWith(/保存画像が見つかりません/, key => objects.delete(key))
     await failsWith(/保存されたデータを開けません/, key => objects.set(key, 'invalid JSON; private sentinel'))
     failSave = true
     await failsWith(/確認待ちに保存できません/)
     assert.equal((await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' })).length, 1)
+    failSave = false
+    await db.exec("insert into public.workers(worker_id, worker_name) values ('duplicate-reviewer', 'Reviewer Another'), ('sample', '見本太郎')")
+    for (const [surname, expectedRecipient, wrongIssuer] of [
+      ['', 'Reader', '見本宛先 株式会社'],
+      ['未登録', 'Reader', 'T1234567890123'],
+      ['Reviewer', 'Reader', 'Reviewer'],
+      ['見本', '見本太郎', '１８１４０'],
+    ]) {
+      documentRecipient = surname
+      documentIssuer = wrongIssuer
+      const fallbackId = crypto.randomUUID()
+      assert.equal((await invoke({ ...enqueue, jobId: fallbackId })).status, 200)
+      assert.equal((await invoke({}, 'reader', secret)).status, 200)
+      await Promise.all(tasks.splice(0))
+      const fallback = (await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' })).find(statement => statement.id === fallbackId)
+      assert.equal(fallback.recipient, expectedRecipient)
+      assert.equal(fallback.created_by_worker_id, 'reader')
+      assert.equal(fallback.issuer, '')
+      assert.ok(fallback.warnings.some(warning => warning.includes('No.と登録番号の間')))
+    }
   } finally { await db.close() }
 })

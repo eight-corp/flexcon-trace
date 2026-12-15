@@ -60,42 +60,93 @@ export class StatementReadError extends Error {
 }
 
 type GeminiResponse = {
-  error?: { details?: Array<{ reason?: string }> }
+  error?: { status?: unknown; details?: Array<{ reason?: unknown }> }
   promptFeedback?: { blockReason?: string }
   candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>
 }
 
-async function classifyTaxTreatment(model: string, apiKey: string, mimeType: string, taxRegionBase64: string) {
+const geminiErrorStatuses = new Set<unknown>([
+  'INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'UNAUTHENTICATED', 'PERMISSION_DENIED',
+  'NOT_FOUND', 'RESOURCE_EXHAUSTED', 'INTERNAL', 'UNAVAILABLE', 'DEADLINE_EXCEEDED',
+])
+const geminiErrorReasons = new Set<unknown>([
+  'API_KEY_INVALID', 'API_KEY_EXPIRED', 'API_KEY_SERVICE_BLOCKED', 'SERVICE_DISABLED',
+  'RATE_LIMIT_EXCEEDED', 'QUOTA_EXCEEDED', 'BILLING_DISABLED', 'BILLING_NOT_ENABLED',
+])
+
+export type AnalysisTrace = { attemptId: string; jobId?: string }
+type GeminiAttempt = AnalysisTrace & { stage: 'statement' | 'tax_treatment'; model: string; modelAttempt: number }
+
+async function requestGemini(attempt: GeminiAttempt, apiKey: string, timeoutMs: number, requestBody: object) {
+  const started = Date.now()
+  // Use operational metadata only. Upstream messages and request data can contain secrets or document text.
+  const metadata = {
+    attemptId: attempt.attemptId,
+    jobId: attempt.jobId,
+    provider: 'gemini',
+    stage: attempt.stage,
+    model: /^gemini-[a-z0-9][a-z0-9.-]{0,62}$/.test(attempt.model) && attempt.model === attempt.model.trim() ? attempt.model : 'unrecognized',
+    modelAttempt: attempt.modelAttempt,
+  }
+  let response: Response
+  try {
+    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(requestBody),
+    })
+  } catch (error) {
+    const timedOut = error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name)
+    const reason = timedOut ? 'provider_timeout' : 'provider_network'
+    console.warn('Gemini request failed', { ...metadata, reason, elapsedMs: Date.now() - started })
+    throw new StatementReadError(reason)
+  }
+
+  const data = await response.json().catch(() => null) as GeminiResponse | null
+  if (!response.ok) {
+    const errorStatus = data?.error?.status
+    const details = data?.error?.details
+    const errorReason = Array.isArray(details) ? details.find(detail => geminiErrorReasons.has(detail?.reason))?.reason : undefined
+    console.warn('Gemini request failed', {
+      ...metadata,
+      httpStatus: response.status,
+      errorStatus: geminiErrorStatuses.has(errorStatus) ? errorStatus : undefined,
+      errorReason,
+      elapsedMs: Date.now() - started,
+    })
+  } else if (attempt.stage === 'statement') {
+    console.info('Gemini statement response received', { ...metadata, httpStatus: response.status, elapsedMs: Date.now() - started })
+  }
+  return { response, data }
+}
+
+async function classifyTaxTreatment(trace: AnalysisTrace, model: string, apiKey: string, mimeType: string, taxRegionBase64: string) {
   if (!taxRegionBase64) return ''
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(15_000),
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [
-        { text: `これは仕切書右上の金額列見出しを拡大・高コントラスト化した画像です。「金額（税抜・税込）」のうち、手書きの丸で囲まれた文字だけを判定してください。税込が囲まれていればinclusive、税抜が囲まれていればexclusive、判断不能なら空文字を返してください。印刷された括弧ではなく、文字に重なる手書きの楕円、途切れた楕円、下線につながる囲みを確認してください。金額計算から推測しないでください。` },
-        { inlineData: { mimeType, data: taxRegionBase64 } },
-      ] }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'OBJECT',
-          properties: { tax_treatment: { type: 'STRING' } },
-          required: ['tax_treatment'],
-        },
-        thinkingConfig: { thinkingLevel: 'LOW' },
+  const { response, data } = await requestGemini({ ...trace, stage: 'tax_treatment', model, modelAttempt: 1 }, apiKey, 15_000, {
+    contents: [{ role: 'user', parts: [
+      { text: `これは仕切書右上の金額列見出しを拡大・高コントラスト化した画像です。「金額（税抜・税込）」のうち、手書きの丸で囲まれた文字だけを判定してください。税込が囲まれていればinclusive、税抜が囲まれていればexclusive、判断不能なら空文字を返してください。印刷された括弧ではなく、文字に重なる手書きの楕円、途切れた楕円、下線につながる囲みを確認してください。金額計算から推測しないでください。` },
+      { inlineData: { mimeType, data: taxRegionBase64 } },
+    ] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: { tax_treatment: { type: 'STRING' } },
+        required: ['tax_treatment'],
       },
-    }),
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    },
   })
   if (!response.ok) return ''
-  const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }
-  const text = data.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text
+  const text = data?.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text
   if (!text) return ''
   const value = (JSON.parse(text) as { tax_treatment?: unknown }).tax_treatment
   return value === 'inclusive' || value === 'exclusive' ? value : ''
 }
 
 async function generateStatement(
+  trace: AnalysisTrace,
   models: string[],
   apiKey: string,
   mimeType: string,
@@ -115,51 +166,42 @@ async function generateStatement(
     : ''
   for (const [modelIndex, model] of models.entries()) {
     const thinkingLevel = model === 'gemini-3.1-flash-lite' ? 'MINIMAL' : 'LOW'
-    let response: Response
+    let result: Awaited<ReturnType<typeof requestGemini>>
     try {
-      response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(modelIndex === 0 ? 20_000 : 30_000),
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [
+      result = await requestGemini({ ...trace, stage: 'statement', model, modelAttempt: modelIndex + 1 },
+        apiKey, modelIndex === 0 ? 20_000 : 30_000, {
+          contents: [{ role: 'user', parts: [
             { text: `${prompt}${productMasterPrompt}${originMasterPrompt}` },
-          { text: '仕切書全体の画像:' },
-          { inlineData: { mimeType, data: imageBase64 } },
-          ...(headerRegionBase64 ? [
-            { text: '同じ画像の右上の見出し部分を拡大した補助画像。№と登録番号の間にある「仕入先」欄の記載をissuerとして読み取り、伝票番号と登録番号もこの画像を優先して確認する:' },
-            { inlineData: { mimeType, data: headerRegionBase64 } },
-          ] : []),
-          ...(taxRegionBase64 ? [
-            { text: '同じ画像の右上側を拡大した補助画像。金額列見出しの「税抜・税込」の囲みは、この画像を優先して判定する:' },
-            { inlineData: { mimeType, data: taxRegionBase64 } },
-          ] : []),
-          ...(paymentRegionBase64 ? [
-            { text: '同じ画像の左下側を拡大した補助画像。「現金払い・振込払い」のどちらを囲む筆跡か、この画像を優先して見比べる。文字が見切れている場合は全体画像で補う:' },
-            { inlineData: { mimeType, data: paymentRegionBase64 } },
-          ] : []),
-          ...(detailRegionBase64 ? [
-            { text: '同じ画像の明細表を拡大した補助画像。品名、数量、単価、金額はこの画像を優先し、筆跡を一文字ずつ確認する:' },
-            { inlineData: { mimeType, data: detailRegionBase64 } },
-          ] : []),
-        ] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema,
-          thinkingConfig: { thinkingLevel },
-        },
-      }),
-      })
+            { text: '仕切書全体の画像:' },
+            { inlineData: { mimeType, data: imageBase64 } },
+            ...(headerRegionBase64 ? [
+              { text: '右上を拡大した補助画像。No.（№）の下、「登録番号」の印刷文字とTで始まる番号の上にある、下線に沿った手書きの横一行が仕入先。欄名の印刷がなくても、その行の氏名・会社名だけを一文字ずつ確認する。登録番号の数字が近接・重複していても氏名に連結しない。行全体が写っていなければ全体画像で位置を確認する:' },
+              { inlineData: { mimeType, data: headerRegionBase64 } },
+            ] : []),
+            ...(taxRegionBase64 ? [
+              { text: '同じ画像の右上側を拡大した補助画像。金額列見出しの「税抜・税込」の囲みは、この画像を優先して判定する:' },
+              { inlineData: { mimeType, data: taxRegionBase64 } },
+            ] : []),
+            ...(paymentRegionBase64 ? [
+              { text: '同じ画像の左下側を拡大した補助画像。「現金払い・振込払い」のどちらを囲む筆跡か、この画像を優先して見比べる。文字が見切れている場合は全体画像で補う:' },
+              { inlineData: { mimeType, data: paymentRegionBase64 } },
+            ] : []),
+            ...(detailRegionBase64 ? [
+              { text: '同じ画像の明細表を拡大した補助画像。品名、数量、単価、金額はこの画像を優先し、筆跡を一文字ずつ確認する:' },
+              { inlineData: { mimeType, data: detailRegionBase64 } },
+            ] : []),
+          ] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema,
+            thinkingConfig: { thinkingLevel },
+          },
+        })
     } catch (error) {
-      const fallbackModel = models[modelIndex + 1]
-      const timedOut = error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name)
-      if (fallbackModel && timedOut) {
-        console.warn('Gemini request timed out; switching models.', { model, fallbackModel })
-        continue
-      }
-      throw new StatementReadError(timedOut ? 'provider_timeout' : 'provider_network')
+      if (models[modelIndex + 1] && error instanceof StatementReadError && error.reason === 'provider_timeout') continue
+      throw error
     }
-    const data = await response.json().catch(() => null) as GeminiResponse | null
+    const { response, data } = result
     if (response.ok) {
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new StatementReadError('invalid_result')
       return data
@@ -171,15 +213,7 @@ async function generateStatement(
       throw new StatementReadError([401, 403, 404].includes(response.status) || invalidKey ? 'provider_configuration' : 'provider_rejected')
     }
 
-    console.warn('Gemini request was temporarily unavailable.', {
-      model,
-      status: response.status,
-    })
-    const fallbackModel = models[modelIndex + 1]
-    if (fallbackModel) {
-      console.warn('Switching to fallback Gemini model.', { model, fallbackModel })
-      continue
-    }
+    if (models[modelIndex + 1]) continue
     throw new StatementReadError(response.status === 429 ? 'provider_rate_limit' : 'provider_unavailable')
   }
 
@@ -223,6 +257,8 @@ const responseSchema = {
   properties: {
     statement_date: { type: 'STRING' },
     document_number: { type: 'STRING' },
+    document_recipient: { type: 'STRING' },
+    document_addressee: { type: 'STRING' },
     issuer: { type: 'STRING' },
     payment_method: { type: 'STRING' },
     tax_treatment: { type: 'STRING' },
@@ -238,25 +274,36 @@ const responseSchema = {
           crop_year: { type: 'STRING' },
           origin: { type: 'STRING' },
           product_name: { type: 'STRING' },
-          package_type: { type: 'STRING' },
           quantity: { type: 'NUMBER' },
           unit: { type: 'STRING' },
           unit_price: { type: 'NUMBER' },
           amount: { type: 'NUMBER' },
         },
-        required: ['crop_year', 'origin', 'product_name', 'package_type', 'quantity', 'unit', 'unit_price', 'amount'],
+        required: ['crop_year', 'origin', 'product_name', 'quantity', 'unit', 'unit_price', 'amount'],
       },
     },
     warnings: { type: 'ARRAY', items: { type: 'STRING' } },
   },
-  required: ['statement_date', 'document_number', 'issuer', 'payment_method', 'tax_treatment', 'tax_rate', 'tax_amount', 'total_amount', 'invoice_number', 'lines', 'warnings'],
+  required: ['statement_date', 'document_number', 'document_recipient', 'document_addressee', 'issuer', 'payment_method', 'tax_treatment', 'tax_rate', 'tax_amount', 'total_amount', 'invoice_number', 'lines', 'warnings'],
+}
+
+function validateStatementIssuer(statement: Record<string, unknown>) {
+  const compare = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').replace(/\s/g, '') : ''
+  const issuer = compare(statement.issuer)
+  const otherFields = [statement.document_addressee, statement.document_recipient, statement.document_number, statement.invoice_number]
+  delete statement.document_addressee
+  if (!issuer) return
+  if (/^(?:No\.?|登録番号|T)?[\d-]+$/i.test(issuer) || otherFields.some(value => compare(value) === issuer)) {
+    statement.issuer = ''
+    const warnings = Array.isArray(statement.warnings) ? statement.warnings : []
+    statement.warnings = [...warnings, '仕入先を特定できません。原本の右上、No.と登録番号の間の手書き行を確認してください。']
+  }
 }
 
 function looksLikePackageDescription(value: string) {
-  const compact = value.replace(/\s/g, '')
-  return /[（(].*[)）]/.test(compact)
-    && /(?:俵|kg|㎏|袋|本|フレコン)/i.test(compact)
-    && /[×xX＋+]/.test(compact)
+  const compact = value.normalize('NFKC').replace(/\s/g, '')
+  const packagePart = /^(?:\d+(?:\.\d+)?(?:kg|k|c|俵|袋|本|箱|ケース|フレコン|紙袋)|フレコン|紙袋)$/i
+  return compact.replace(/([a-z])\.(?=\d)/gi, '$1,').split(/[×x+,、・]/i).every(part => packagePart.test(part))
 }
 
 const prefectureOrigins = [
@@ -277,7 +324,11 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
   for (const rawLine of statement.lines) {
     if (!rawLine || typeof rawLine !== 'object') continue
     const line = { ...(rawLine as Record<string, unknown>) }
+    delete line.package_type
     let rawProductName = typeof line.product_name === 'string' ? line.product_name.trim() : ''
+    rawProductName = rawProductName.replace(/[（(]([^()（）]+)[)）]/g, (match, description: string) =>
+      looksLikePackageDescription(description) ? '' : match).trim()
+    if (looksLikePackageDescription(rawProductName)) rawProductName = ''
     let rawOrigin = typeof line.origin === 'string' ? line.origin.trim() : ''
     const rawCropYear = typeof line.crop_year === 'string' ? line.crop_year.trim() : String(line.crop_year ?? '').trim()
     if (!rawOrigin && rawProductName) {
@@ -288,9 +339,6 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
       }
     }
     line.origin = rawOrigin
-    const rawPackageType = typeof line.package_type === 'string' ? line.package_type.trim() : ''
-    const productIsPackageOnly = looksLikePackageDescription(rawProductName)
-    const packageText = rawPackageType || (productIsPackageOnly ? rawProductName : '')
     const quantity = Number(line.quantity) || 0
     const unitPrice = Number(line.unit_price) || 0
     const amount = Number(line.amount) || 0
@@ -298,27 +346,21 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
     const hasQuantityAndUnitPrice = quantity !== 0 && unitPrice !== 0
 
     if (!hasNumbers) {
-      if (packageText && normalized.length > 0 && (productIsPackageOnly || !rawProductName)) {
-        const previous = normalized[normalized.length - 1]
-        const previousPackage = typeof previous.package_type === 'string' ? previous.package_type.trim() : ''
-        previous.package_type = [previousPackage, packageText].filter(Boolean).join(' / ')
-      }
-      if (rawProductName && !productIsPackageOnly && rawProductName !== '免税') previousProductName = rawProductName
+      if (rawProductName && rawProductName !== '免税') previousProductName = rawProductName
       if (rawOrigin) previousOrigin = rawOrigin
       if (/^\d{4}$/.test(rawCropYear)) previousCropYear = rawCropYear
       continue
     }
 
-    if (hasQuantityAndUnitPrice && (productIsPackageOnly || !rawProductName) && previousProductName) {
+    if (hasQuantityAndUnitPrice && !rawProductName && previousProductName) {
       line.product_name = previousProductName
       line.origin = rawOrigin || previousOrigin
       line.crop_year = rawCropYear || previousCropYear
-      if (!rawPackageType && packageText) line.package_type = packageText
     } else {
       line.product_name = rawProductName
     }
 
-    if (rawProductName && !productIsPackageOnly && rawProductName !== '免税') previousProductName = rawProductName
+    if (rawProductName && rawProductName !== '免税') previousProductName = rawProductName
     if (rawOrigin) previousOrigin = rawOrigin
     if (/^\d{4}$/.test(rawCropYear)) previousCropYear = rawCropYear
     normalized.push(line)
@@ -332,41 +374,43 @@ const prompt = `
 この画像は日本の仕切書です。画像に書かれている情報だけを読み取り、指定されたJSON形式で返してください。
 
 位置を使う項目は、文字列だけでなく罫線で区切られた列と手書きの囲みを拡大して確認する。薄い、途切れている、下線とつながっている手書きの楕円も丸印として扱う。
-担当者名はアプリ側で設定するため、画像の担当者・宛先の名前は読み取らず、結果やwarningsにも含めない。
+補助画像は対象の印刷ラベルと欄の両方が見えるときに使い、切れている場合や欄外が写っている場合は全体画像上で該当欄を探す。
 日付、番号、産年、数量、単価、金額などの数字に手書きの横線・二重線が重なって取り消されている場合、その数字は無視する。同じ欄の上・下・横に直し書きされた数字があれば、取り消されていない直近の訂正後の数字だけを採用する。訂正後の値が判別できなければ空欄扱いにしてwarningsに記載する。罫線、単なる下線、日付の区切り、負号は訂正線として扱わない。明細の訂正値はその行・列に対応するものだけを使う。
 
 共通項目:
-- statement_date: 書類の日付を YYYY-MM-DD 形式で返す。令和・平成などの和暦は対応する西暦へ正確に変換する。現年から離れていても、読めた年を現在の年に書き換えない。見えなければ空文字。
-- document_number: 伝票番号。見えなければ空文字。
-- issuer: 右上の「№」欄と「登録番号」欄の間にある「仕入先」欄の会社名または氏名だけを返す。発行元の社名・印影や宛先欄の名称を混同しない。見えなければ空文字。
+- statement_date: 仕入日は表の上、タイトルと右上のNo.の間に記入された「年・月・日」欄から読み、YYYY-MM-DD形式で返す。令和・平成などの和暦は対応する西暦へ正確に変換する。明細の品名欄の産年は仕入日に使わない。見えなければ空文字。
+- document_number: 右上の「No.」「№」に続く仕切書番号。登録番号とは別の欄。見えなければ空文字。
+- document_recipient: 全体画像の左上、宛先の会社名に続く印刷文字「担当者」と「様」の間に書かれた担当者の名字だけを読む。名やフルネームは推測しない。「担当者」「様」と会社名は含めない。右上の仕入先名を補わない。名字の一部でも判読できなければ空文字にし、名字をwarningsに書かない。
+- document_addressee: 仕入先との照合用に、全体画像の左上に印刷された宛先の会社名だけを返す。担当者名と右上の仕入先は含めない。確認できなければ空文字。
+- issuer: 仕入先は右上の「No.」「№」などの伝票番号の下、「登録番号」の印刷文字とTで始まる番号の上にある、下線に沿った手書きの横一行。欄名の印刷がない用紙でも、この行の会社名または氏名だけを一文字ずつ確認する。左上の宛先や担当者、欄外の社名や印影、登録番号の文字や数字は含めない。氏名の一部しか判読できないときは似た名前で補わず、空文字にしてwarningsに仕入先の原本確認を記載する。
 - payment_method: 仕切書の左下に印刷された「（現金払い・振込払い）」の二択を確認する。どちらの語の周りに手書きの筆跡が回り込んでいるか見比べる。丸の形は問わない。いびつな楕円、角張った囲み、途切れた線、文字に重なる線、下線から回り込む線でも、片方を囲んでいると判断できれば選択する。現金払いならcash、振込払いならtransfer。印刷の括弧、税抜・税込の印、囲みを伴わない単なる下線は対象外。両方・印なし・判別不能なら空文字にしてwarningsへ確認事項を追加する。
 - tax_treatment: 明細表の最上段右端にある金額列の見出し「金額（税抜・税込）」だけを拡大して確認する。「税抜」「税込」の文字そのものを囲む手書きの楕円を探す。税込を囲んでいればinclusive（内税）、税抜を囲んでいればexclusive（外税）を返す。下部の「税込合計金額」という印刷文字は判定に使わない。括弧や印刷文字を丸印と誤認せず、金額計算から推測しない。両方・丸なし・判別不能なら空文字にしてwarningsへ確認事項を追加する。
-- tax_rate: 税率をパーセントの数値で返す（10%なら10）。見えなければ0。
-- tax_amount: 消費税額を数値だけで返す。見えなければ0。
-- total_amount: 税込合計金額または最終支払額を数値だけで返す。税抜小計ではない。見えなければ0。
-- invoice_number: 登録番号（インボイス番号）。Tから始まる表記をそのまま返す。見えなければ空文字。
+- tax_rate: 明細表の下にある「税率」欄の記入値をパーセントの数値で返す（10%なら10）。見えなければ0。
+- tax_amount: 明細表の下、「消費税額等」の右に記入された税額を数値で返す。税込合計金額の欄や計算による推定値は使わない。見えなければ0。
+- total_amount: 明細表の下、右側の「税込合計金額」欄に記入された最終金額を返す。直上の「合計」行や消費税額等の欄とは別に読む。見えなければ0。
+- invoice_number: 右上の仕入先名の下、「登録番号」に続くTから始まる番号を、数字の順序を変えずに読む。右上のNo.は使わない。見えなければ空文字。
 
 明細項目:
 - 基本は、印刷された表の1行を1明細として上から順番に返す。
-- 数量・単価・金額がすべて空欄の行は、独立した明細としてlinesへ入れない。その行の品名、産地、産年は次の数値入り行へ引き継ぐための情報として使い、荷姿は直前または次の対応する明細の補足情報としてだけ使う。
-- 1つの品名や荷姿が複数の印刷行にまたがる場合も、数量・単価・金額がすべて空欄の行を明細件数に含めない。
-- 数量列と単価列の両方に値がある行は必ず独立した明細にする。その行の品名欄が「18俵×2フレコン＋203kg」のような荷姿だけの場合は、直近の上の明細にある産年、産地、品名をそれぞれcrop_year、origin、product_nameへ引き継ぎ、荷姿の文字はpackage_typeへ入れる。荷姿を品名として扱わない。
+- 数量・単価・金額がすべて空欄の行は、独立した明細としてlinesへ入れない。その行の品名、産地、産年は次の数値入り行へ引き継ぐための情報として使う。荷姿だけの補足行は読み飛ばす。
+- 数量列と単価列の両方に値がある行は必ず独立した明細にする。その行の品名欄が「18俵×2フレコン＋203kg」や「（1c.16k）」のような荷姿だけの場合は、直近の上の明細にある産年、産地、品名をそれぞれcrop_year、origin、product_nameへ引き継ぐ。
+- 荷姿は出力しない。品名に併記された「（13c）」「（1c.16k）」などの容器・内訳表記も品名から除く。AB2LやCMなどの等級・サイズは品名の一部として残す。
 - crop_year: その明細に明記された産年を西暦4桁で返す。和暦は西暦へ変換する。省略されている行は推測せず空文字。
 - origin: 品名欄に書かれた都道府県名や地域名などの産地だけを返す（例: 「青森 青天のへきれき」なら「青森」）。記載がなければ空文字。産地をproduct_nameへ含めない。
 - product_name: 産地を除いた品名だけを返す（例: 「青森 青天のへきれき」なら「青天のへきれき」）。産年と荷姿も除く。手書きの一文字ずつを確認し、特に米の銘柄を字形が似た別銘柄へ勝手に置き換えない。「青天のへきれき」は一つの正式な銘柄名であり、「萩のきらめき」と読み替えない。品名マスタ候補が提示され、画像の筆跡と一致する候補がある場合はその正式表記を使う。
+- 品名欄に「〃」などの同上記号と、その行固有の等級・サイズが併記されている場合は、直前の品名の共通部分だけを引き継ぎ、等級・サイズは現在の行に書かれた値を使う。産地の記載がなければ仕入先住所などから推測しない。
 - 品名が「免税」の行は商品名ではなく、インボイス登録番号のない仕入元に対する金額を表す明細である。「免税」をproduct_nameへそのまま入れ、対応する金額の絶対値に必ずマイナス符号を付けてamountへ返し、他の商品明細へ合算しない。画像上ですでにマイナスならそのまま負数にする。数量が記載されていなければquantityは0とし、架空の数量を補わない。
-- package_type: 荷姿の記載を返す（例: フレコン、紙袋、30kg袋）。見えなければ空文字。
 - quantity: 印刷されたタイトル行「数量」の真下にある数量列の同じ行のセルだけから数値を返す。品名列や荷姿の括弧内にある「18俵×4フレコン」「50kg×6本」などの数値は、絶対にquantityへ使わない。数量列が空欄なら0。
 - unit: 数量列の同じセルに数量と一緒に書かれた単位だけを返す（例: 本、袋、俵、kg）。品名列や括弧内の単位を使わない。見えなければ空文字。
-- unit_price: 単価を数値だけで返す。見えなければ0。
-- amount: その明細の金額を数値だけで返す。見えなければ0。
+- unit_price: 「単価」見出し直下の同じ行の数値を返す。見えなければ0。
+- amount: 右端「金額」見出し直下の同じ行に記入された金額を返す。表下の合計や数量×単価から補った値は使わない。見えなければ0。
 
 明細ごとに数量×単価と金額を照合し、明細金額の合計、消費税額、税込合計金額の関係も確認する。不一致、読めない文字、確信の低い箇所は作り足さず、warningsへ日本語で記載する。
 `
 
 export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
 
-export async function analyzePurchaseStatement(body: AnalysisInput) {
+export async function analyzePurchaseStatement(body: AnalysisInput, trace: AnalysisTrace = { attemptId: crypto.randomUUID() }) {
     validateAnalysisInput(body)
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY')
     if (!geminiApiKey) throw new StatementReadError('provider_configuration')
@@ -383,8 +427,8 @@ export async function analyzePurchaseStatement(body: AnalysisInput) {
     const fallbackModel = Deno.env.get('GEMINI_FALLBACK_MODEL') || 'gemini-3.7-flash'
     const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))]
     const [statementResult, taxResult] = await Promise.allSettled([
-      generateStatement(models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, productMasterNames, originMasterNames),
-      classifyTaxTreatment(models.at(-1) ?? models[0], geminiApiKey, mimeType, taxRegionBase64),
+      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, productMasterNames, originMasterNames),
+      classifyTaxTreatment(trace, models.at(-1) ?? models[0], geminiApiKey, mimeType, taxRegionBase64),
     ])
     if (statementResult.status === 'rejected') throw statementResult.reason
     const result = statementResult.value
@@ -408,6 +452,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput) {
     if (!Array.isArray(statement.lines)) throw new StatementReadError('invalid_result')
     if (statement.lines.length === 0) throw new StatementReadError('no_lines')
     delete statement.recipient
+    validateStatementIssuer(statement)
     const taxTreatment = taxResult.status === 'fulfilled' ? taxResult.value : ''
     if (taxTreatment) {
       const originalTaxTreatment = statement.tax_treatment

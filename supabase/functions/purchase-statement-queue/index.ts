@@ -68,13 +68,14 @@ export function reviewPayload(statement: Record<string, unknown>) {
     if (Number.isInteger(year) && year >= 1900 && year <= 2100) cropYear = String(year)
     else if (!cropYear) warnings.push(`${index + 1}行目の産年を読み取れず、直前の産年もありません。`)
     const product = text(line.product_name)
-    return { crop_year: cropYear, origin: text(line.origin), product_name: product, package_type: text(line.package_type),
+    return { crop_year: cropYear, origin: text(line.origin), product_name: product,
       quantity: positive(line.quantity), unit: text(line.unit), unit_price: positive(line.unit_price),
       amount: product === '免税' && Number.isFinite(Number(line.amount)) && Number(line.amount) !== 0 ? -Math.abs(Number(line.amount)) : positive(line.amount) }
   })
   return { header: {
     statement_date: text(statement.statement_date).match(/^\d{4}-\d{2}-\d{2}$/)?.[0] ?? '',
     document_number: text(statement.document_number), issuer: text(statement.issuer),
+    document_recipient: text(statement.document_recipient),
     payment_method: ['cash', 'transfer'].includes(text(statement.payment_method)) ? text(statement.payment_method) : '',
     tax_treatment: ['exclusive', 'inclusive'].includes(text(statement.tax_treatment)) ? text(statement.tax_treatment) : '',
     tax_rate: positive(statement.tax_rate), tax_amount: positive(statement.tax_amount), total_amount: positive(statement.total_amount), invoice_number: text(statement.invoice_number),
@@ -85,6 +86,8 @@ type ClaimedJob = { id: string; leaseToken: string; payloadPath: string }
 
 async function processJob(job: ClaimedJob) {
   const headers = serviceHeaders()
+  const trace = { jobId: job.id, attemptId: crypto.randomUUID() }
+  const started = Date.now()
   let phase: StatementReadError['reason'] = 'stored_input_unavailable'
   try {
     const stored = await fetch(`${baseUrl()}/storage/v1/object/authenticated/${payloadBucket}/${job.payloadPath}`, { headers })
@@ -96,14 +99,15 @@ async function processJob(job: ClaimedJob) {
     phase = 'stored_input_invalid'
     const input = await stored.json() as AnalysisInput
     phase = 'unknown_failure'
-    const result = await analyzePurchaseStatement(input)
+    const result = await analyzePurchaseStatement(input, trace)
     const payload = reviewPayload(result.statement)
     phase = 'result_save'
     await rpc('flexcon_purchase_queue_complete', { p_job_id: job.id, p_lease_token: job.leaseToken, p_header: payload.header, p_items: payload.items, p_warnings: payload.warnings }, headers)
+    console.info('Purchase statement job completed', { ...trace, elapsedMs: Date.now() - started })
   } catch (error) {
     // Never store provider responses, credentials or image contents in public status messages.
     const failure = error instanceof StatementReadError ? error : new StatementReadError(phase)
-    console.error('Purchase statement job failed', { jobId: job.id, reason: failure.reason })
+    console.error('Purchase statement job failed', { ...trace, reason: failure.reason, elapsedMs: Date.now() - started })
     await rpc('flexcon_purchase_queue_fail', { p_job_id: job.id, p_lease_token: job.leaseToken, p_error: failure.message }, headers)
   }
 }
