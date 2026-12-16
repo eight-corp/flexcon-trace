@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import fs from 'node:fs'
 import { undoDatabase } from './fixtures/undoDatabase.mjs'
-import { validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
+import { seedStatementWarehouse, statementWarehouseId, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
 
 test('operator undo database installs against the complete application schema', async () => {
   const { db, rpc } = await undoDatabase()
@@ -91,7 +91,8 @@ test('undo restores business operations exactly and protects operator boundaries
       assert.deepEqual(await snapshot(), before)
       await call('tester', 'flexcon_submit_purchase_statement', reading)
       await call('tester', 'flexcon_attach_purchase_statement_image', { p_statement_id: draftId, p_image_path: path })
-      const confirmation = { p_draft_id: draftId, p_header: validHeader('UNDO-STATEMENT'), p_items: validItems(), p_replace_statement_id: null }
+      await seedStatementWarehouse(db)
+      const confirmation = { p_draft_id: draftId, p_header: { ...validHeader('UNDO-STATEMENT'), storage_location_id: statementWarehouseId }, p_items: validItems(), p_replace_statement_id: null }
       await roundTrip('other', 'flexcon_confirm_purchase_statement', confirmation)
       assert.equal((await status('tester')).available, false, 'another reviewer has used the pending record')
       const statementId = await call('other', 'flexcon_confirm_purchase_statement', confirmation)

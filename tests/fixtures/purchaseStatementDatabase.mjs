@@ -47,3 +47,9 @@ export const validHeader = (number = '100') => ({
   payment_method: 'cash', tax_treatment: 'exclusive', tax_rate: 10, tax_amount: 100, total_amount: 1100, invoice_number: 'T1234567890123',
 })
 export const validItems = () => [{ crop_year: '2026', origin: '青森', product_name: '青天のへきれき', package_type: 'フレコン', quantity: 1, unit: '本', unit_price: 1000, amount: 1000 }]
+
+export const statementWarehouseId = '10000000-0000-4000-8000-000000000001'
+export const statementWarehouseName = '確認用倉庫'
+export async function seedStatementWarehouse(db) {
+  await db.query("insert into public.flexcon_purchase_statement_master_values(id,value_type,name) values ($1,'storage_location',$2)", [statementWarehouseId, statementWarehouseName])
+}

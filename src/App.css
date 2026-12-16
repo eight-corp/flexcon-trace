@@ -203,6 +203,7 @@
 .purchase-statement-editor { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 8px 24px rgb(31 58 42 / 8%); }
 .purchase-statement-editor-heading, .purchase-statement-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .purchase-statement-editor-heading h2, .purchase-statement-editor-heading p, .purchase-statement-section-heading h3 { margin: 0; }
+.purchase-statement-editor .modal-actions { flex-wrap: wrap; }
 .purchase-statement-editor-heading p { margin-top: 3px; color: var(--muted); }
 .purchase-statement-heading-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .purchase-statement-heading-actions button { white-space: nowrap; }

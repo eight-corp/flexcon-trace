@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { purchaseStatementDatabase, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
+import { purchaseStatementDatabase, seedStatementWarehouse, statementWarehouseId, statementWarehouseName, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
 
 const root = path.resolve('dist')
 
@@ -55,6 +55,15 @@ try {
     const { db, rpc } = await purchaseStatementDatabase()
     await db.exec(fs.readFileSync('supabase/migrations/202611140001_purchase_statement_queue.sql', 'utf8'))
     await db.exec(fs.readFileSync('supabase/migrations/202611200003_purchase_statement_reader_name.sql', 'utf8'))
+    await db.exec(`create schema flexcon_undo_private;
+      create table flexcon_undo_private.rpcs(function_name text, argument_types text, implementation_name text, app_id text, primary key(function_name, argument_types));
+      create function flexcon_undo_private.prepare(text,text,text) returns boolean language sql as $$ select false $$;
+      create function flexcon_undo_private.finish() returns void language sql as $$ select null::void $$;`)
+    await db.exec(fs.readFileSync('supabase/migrations/202612150002_purchase_statement_pending_edit.sql', 'utf8'))
+    await db.exec(fs.readFileSync('supabase/migrations/202609190004_purchase_statement_inventory_masters.sql', 'utf8'))
+    await db.exec('alter function public.flexcon_list_purchase_statements(text) rename to flexcon_list_purchase_statements_internal')
+    await db.exec(fs.readFileSync('supabase/migrations/202612150003_purchase_statement_confirmation_warehouse.sql', 'utf8'))
+    await seedStatementWarehouse(db)
     const queueSecret = (await db.query('select secret from flexcon_queue_private.settings')).rows[0].secret
     const contexts = []
     const errors = []
@@ -94,7 +103,7 @@ try {
         const args = route.request().postDataJSON()
         try {
           let body
-          if (name === 'business_session') body = { ok: true, workerId: actor, workerName: actor, permissions: { purchase_statements: actor === 'viewer' ? 'viewer' : 'operator' } }
+          if (name === 'business_session') body = { ok: true, workerId: actor, workerName: actor, permissions: { purchase_statements: actor === 'viewer' || actor === 'admin' ? actor : 'operator' } }
           else if (name === 'flexcon_list_purchase_inventory_master') body = []
           else if (name === 'flexcon_list_purchase_statement_jobs') body = (await rpc(actor, name, args)).filter(job => !dismissedJobs.has(job.id))
           else if (name === 'flexcon_dismiss_failed_purchase_statement_job') {
@@ -102,7 +111,7 @@ try {
             assert.equal((await db.query('select status from flexcon_purchase_statement_jobs where id=$1', [args.p_job_id])).rows[0].status, 'failed')
             dismissedJobs.add(args.p_job_id)
             body = null
-          } else if (['flexcon_retry_purchase_statement_job', 'flexcon_list_purchase_statement_master', 'flexcon_list_purchase_statements', 'flexcon_list_pending_purchase_statements', 'flexcon_submit_purchase_statement', 'flexcon_find_purchase_statement_by_number', 'flexcon_confirm_purchase_statement'].includes(name)) {
+          } else if (['flexcon_retry_purchase_statement_job', 'flexcon_list_purchase_statement_master', 'flexcon_list_purchase_statements', 'flexcon_list_pending_purchase_statements', 'flexcon_submit_purchase_statement', 'flexcon_find_purchase_statement_by_number', 'flexcon_confirm_purchase_statement', 'flexcon_save_pending_purchase_statement', 'flexcon_delete_pending_purchase_statement'].includes(name)) {
             if (name === 'flexcon_list_pending_purchase_statements' && actor === 'reviewer' && onPendingRefresh) {
               await new Promise(resolve => {
                 resumePendingRefresh = resolve
@@ -254,13 +263,20 @@ try {
       await reader.getByRole('status').filter({ hasText: '読取者本人は確認できません' }).waitFor()
       assert.equal(await reader.getByRole('button', { name: '確認して確定', exact: true }).count(), 0)
       assert.equal(imageRequests, 0)
-      const detailImage = reader.locator('.purchase-statement-detail-heading').getByRole('button', { name: '画像を表示', exact: true })
+      const readerEditor = reader.getByRole('dialog', { name: '仕切書を確認', exact: true })
+      const detailImage = readerEditor.getByRole('button', { name: '画像を表示', exact: true })
       await detailImage.click()
       const readerPopup = reader.getByRole('dialog', { name: '保存した仕切書画像', exact: true })
       await readerPopup.getByRole('img', { name: '保存した仕切書', exact: true }).waitFor()
       await reader.keyboard.press('Escape')
       await readerPopup.waitFor({ state: 'detached' })
       assert.equal(await detailImage.evaluate((button) => document.activeElement === button), true)
+      reader.once('dialog', prompt => prompt.dismiss())
+      await readerEditor.getByRole('button', { name: '削除', exact: true }).click()
+      await readerEditor.getByLabel('仕入先', { exact: true }).fill('撮影者が修正した仕入先')
+      await readerEditor.getByRole('button', { name: '修正を保存', exact: true }).click()
+      await readerEditor.waitFor({ state: 'detached' })
+      await reader.getByRole('status').filter({ hasText: '修正を保存しました。仕切書は確認待ちです。' }).waitFor()
 
       const reviewer = await createPage('reviewer')
       await reviewer.getByRole('button', { name: '確認待ち', exact: true }).click()
@@ -282,6 +298,8 @@ try {
       await dialog.waitFor()
       await dialog.locator('.purchase-statement-date-warning input[type=text]').waitFor()
       assert.equal(await dialog.getByLabel('担当者', { exact: true }).inputValue(), 'Reader')
+      assert.equal(await dialog.getByLabel('仕入先', { exact: true }).inputValue(), '撮影者が修正した仕入先')
+      assert.equal(await dialog.getByRole('button', { name: '削除', exact: true }).count(), 0)
       assert.equal(await dialog.locator('img').count(), 0)
       assert.equal(imageRequests, 1)
       assert.equal(await dialog.getByText('元画像で数量を確認してください', { exact: true }).count(), 1)
@@ -329,6 +347,9 @@ try {
       await total.click(); await total.fill('2200')
       if (process.env.QA_ARTIFACTS) await reviewer.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-review-${width}.png`) })
       await dialog.getByRole('button', { name: '確認して確定', exact: true }).click()
+      await dialog.getByRole('alert').filter({ hasText: '保管先倉庫を選択してください。' }).waitFor()
+      await dialog.getByLabel('保管先倉庫', { exact: true }).selectOption(statementWarehouseId)
+      await dialog.getByRole('button', { name: '確認して確定', exact: true }).click()
       await dialog.waitFor({ state: 'detached' })
       await reviewer.getByRole('status').filter({ hasText: '仕切書を確認し、確定しました' }).waitFor()
       await reviewer.getByRole('button', { name: '101', exact: true }).waitFor()
@@ -337,14 +358,29 @@ try {
       assert.equal(result.created_by_worker_id, 'reader')
       assert.equal(result.confirmed_by_worker_id, 'reviewer')
       assert.equal(Number(result.total_amount), 2200)
+      assert.equal(result.storage_location_name, statementWarehouseName)
       await reviewer.getByRole('button', { name: '仕切書一覧', exact: true }).click()
       await reviewer.getByRole('button', { name: '100', exact: true }).waitFor()
       assert.equal(await reviewer.getByRole('button', { name: '101', exact: true }).count(), 0)
+      await reviewer.getByRole('button', { name: '100', exact: true }).click()
+      await reviewer.getByText(statementWarehouseName, { exact: true }).waitFor()
       assert.equal((await db.query('select count(*)::int as n from flexcon_purchase_statements')).rows[0].n, 2)
       const viewer = await createPage('viewer')
       await viewer.getByRole('button', { name: '確認待ち', exact: true }).click()
       await viewer.getByRole('button', { name: '101', exact: true }).click()
       assert.equal(await viewer.getByRole('button', { name: '確認・修正', exact: true }).count(), 0)
+      assert.equal(await viewer.getByRole('button', { name: '削除', exact: true }).count(), 0)
+      await reader.getByRole('button', { name: '101', exact: true }).click()
+      reader.once('dialog', prompt => prompt.accept())
+      await reader.getByRole('dialog', { name: '仕切書を確認', exact: true }).getByRole('button', { name: '削除', exact: true }).click()
+      await reader.getByRole('status').filter({ hasText: '仕切書を削除しました。' }).waitFor()
+      const admin = await createPage('admin')
+      await admin.getByRole('button', { name: '確認待ち', exact: true }).click()
+      await admin.getByRole('button', { name: '102', exact: true }).click()
+      admin.once('dialog', prompt => prompt.accept())
+      await admin.getByRole('dialog', { name: '仕切書を確認', exact: true }).getByRole('button', { name: '削除', exact: true }).click()
+      await admin.getByRole('status').filter({ hasText: '仕切書を削除しました。' }).waitFor()
+      await admin.getByRole('button', { name: '102', exact: true }).waitFor({ state: 'detached' })
       for (const error of ['AI画像読取りサービスの利用上限に達しました。時間をおいて再試行してください。', '解析を完了できませんでした。時間をおいて再試行してください。']) {
         await anotherReader.locator('input[type=file]').setInputFiles(photo)
         await anotherReader.getByRole('button', { name: '次の仕切書を読み取る', exact: true }).waitFor({ state: 'visible' })
