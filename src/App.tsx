@@ -157,7 +157,9 @@ function App() {
     )
   }
 
-  const logout = async () => {
+  const logout = async (button: HTMLButtonElement) => {
+    if (!window.confirm('ログアウトしますか？')) return
+    button.disabled = true
     try { await logoutBusinessSession() } finally { window.location.replace(MANAGEMENT_MENU_URL) }
   }
 
@@ -186,13 +188,16 @@ function App() {
             <button className="toggle-switch" type="button" role="switch" aria-label="西暦表示" aria-checked={calendarMode === 'seireki'} title={calendarMode === 'wareki' ? '西暦に切り替え' : '和暦に切り替え'} onClick={() => setCalendarMode(calendarMode === 'wareki' ? 'seireki' : 'wareki')}><span /></button>
             <span>西暦</span>
           </div>
-          <button className="menu-button" type="button" title="業務管理メニューへ" aria-label="業務管理メニューへ" onClick={returnToMenu} disabled={statementPhotoPending}>
-            <House size={20} />
-            <span>メニュー</span>
-          </button>
-          <button className="icon-button" type="button" title="ログアウト" aria-label="ログアウト" onClick={() => void logout()} disabled={statementPhotoPending}>
-            <LogOut size={20} />
-          </button>
+          <div className="business-header-actions">
+            <button className="business-header-action" type="button" title="業務メニューへ戻る" aria-label="業務メニューへ戻る" onClick={returnToMenu} disabled={statementPhotoPending}>
+              <House size={17} aria-hidden="true" />
+              <span>メニュー</span>
+            </button>
+            <button className="business-header-action" type="button" title="ログアウト" aria-label="ログアウト" onClick={(event) => void logout(event.currentTarget)} disabled={statementPhotoPending}>
+              <LogOut size={17} aria-hidden="true" />
+              <span>ログアウト</span>
+            </button>
+          </div>
         </div>
       </header>
       {!statementApplication && <ReportingPeriodControl value={reportingPeriod} onChange={setReportingPeriod} />}
