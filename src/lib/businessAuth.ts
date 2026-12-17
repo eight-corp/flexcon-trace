@@ -4,7 +4,7 @@ import { trackBusinessWrite } from './businessOperations'
 const STORAGE_KEY = 'business.session.v1'
 const nativeFetch = window.fetch.bind(window)
 
-export const MANAGEMENT_MENU_URL = 'https://eight-corp.github.io/garlic-liff-scanner/menu.html?openExternalBrowser=1'
+export const MANAGEMENT_MENU_URL = 'https://eight-corp.github.io/garlic-liff-scanner/menu.html'
 
 type BusinessSession = {
   ok: boolean
