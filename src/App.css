@@ -655,9 +655,11 @@
 .registration-modal.inspection-print-dialog { width: min(980px, calc(100% - 16px)); margin: auto; border: 0; }
 .inspection-print-dialog:not([open]) { display: none; }
 .inspection-print-dialog::backdrop { background: rgba(0, 0, 0, .5); }
-.inspection-print-controls .modal-actions { flex-wrap: wrap; margin: 8px 0; }
-.inspection-print-controls a { text-decoration: none; }
-.inspection-print-preview { width: 100%; height: 56dvh; min-height: 240px; flex: none; border: 1px solid var(--line); }
+.inspection-print-instructions { flex: none; margin: 0 0 8px; }
+.inspection-print-preview { width: 100%; height: 56dvh; min-height: 96px; flex: 1 1 auto; border: 1px solid var(--line); }
+.inspection-print-footer { position: sticky; bottom: 0; flex: none; padding-top: 10px; background: #fff; }
+.inspection-print-footer .modal-actions { flex-wrap: wrap; }
+.inspection-print-footer .modal-actions > button { flex: 0 1 auto; }
 .authorization-table thead { position: sticky; top: 0; z-index: 5; }
 .authorization-table th { position: relative; z-index: 1; background: #eef2ee; box-shadow: 0 2px 0 #c8cec9; color: #3d4840; font-weight: 700; }
 .authorization-table tbody tr { height: 36px; cursor: default; }

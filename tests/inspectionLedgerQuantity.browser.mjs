@@ -24,7 +24,7 @@ const data = {
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const width of [1440, 390]) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
+    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 520 : 900 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
     const errors = [], mutations = [], printCounts = {}
     try {
       await context.addInitScript(() => {
@@ -38,7 +38,12 @@ try {
         }
         const createObjectURL = URL.createObjectURL.bind(URL)
         URL.createObjectURL = blob => {
-          if (blob.type === 'application/pdf') window.ledgerPdf = blob
+          if (blob.type === 'application/pdf') {
+            window.ledgerPdf = blob
+            return createObjectURL(new Blob([
+              '<!doctype html><html><body style="height:2000px"><script>window.print=()=>{};</script></body></html>',
+            ], { type: 'text/html' }))
+          }
           return createObjectURL(blob)
         }
       })
@@ -82,7 +87,7 @@ try {
       await listStatus.nth(1).getByText('未印刷', { exact: true }).waitFor()
       await listStatus.nth(1).getByRole('button', { name: /検査請求者別検査台帳を印刷/ }).click()
       const ledgerDialog = page.getByRole('dialog', { name: '検査請求者別検査台帳', exact: true })
-      await ledgerDialog.getByRole('link', { name: 'PDFを開いて印刷' }).waitFor()
+      await ledgerDialog.getByRole('button', { name: '印刷ダイアログを開く', exact: true }).waitFor()
       assert.equal(await page.locator('.producer-inspection-page').count(), 0)
       await page.waitForFunction(() => !!window.ledgerPdf)
       const draws = await page.evaluate(() => window.ledgerDraws)
@@ -103,15 +108,15 @@ try {
       assert.equal(pdf.getPageCount(), 1)
       assert.deepEqual(mutations, [], 'Ledger generation must not modify inspection records or defaults')
       assert.deepEqual(printCounts, {}, 'PDF generation alone must not set print status')
-      await ledgerDialog.getByRole('button', { name: '印刷完了', exact: true }).click()
+      await printFromFooter(ledgerDialog)
       await listStatus.nth(1).getByText('印刷済み（1回）', { exact: true }).waitFor()
       await listStatus.nth(0).getByRole('button', { name: /格付結果通知票を印刷/ }).click()
       const gradingDialog = page.getByRole('dialog', { name: '格付結果通知票', exact: true })
-      await gradingDialog.getByRole('link', { name: 'PDFを開いて印刷' }).waitFor()
+      await gradingDialog.getByRole('button', { name: '印刷ダイアログを開く', exact: true }).waitFor()
       await gradingDialog.getByRole('button', { name: '閉じる', exact: true }).click()
       await listStatus.nth(0).getByText('未印刷', { exact: true }).waitFor()
       await listStatus.nth(0).getByRole('button', { name: /格付結果通知票を印刷/ }).click()
-      await gradingDialog.getByRole('button', { name: '印刷完了', exact: true }).click()
+      await printFromFooter(gradingDialog)
       await listStatus.nth(0).getByText('印刷済み（1回）', { exact: true }).waitFor()
       await page.locator('.authorization-data-row').first().locator('.authorization-name').click()
       await page.locator('.producer-inspection-page').waitFor()
@@ -129,3 +134,27 @@ try {
     } finally { await context.close() }
   }
 } finally { await browser.close() }
+
+async function printFromFooter(dialog) {
+  const openPrint = dialog.getByRole('button', { name: '印刷ダイアログを開く', exact: true })
+  const complete = dialog.getByRole('button', { name: '印刷完了', exact: true })
+  assert.equal(await complete.count(), 0)
+  await openPrint.click()
+  await complete.waitFor()
+  const preview = dialog.locator('iframe')
+  await preview.evaluate(iframe => iframe.contentWindow.scrollTo(0, 400))
+  const footer = dialog.locator('footer')
+  for (const button of [openPrint, complete]) {
+    const bounds = await button.boundingBox()
+    const area = await footer.boundingBox()
+    const previewBounds = await preview.boundingBox()
+    assert.ok(bounds.y >= previewBounds.y + previewBounds.height - 1)
+    assert.ok(bounds.x >= area.x && bounds.x + bounds.width <= area.x + area.width + 1)
+    assert.ok(bounds.y + bounds.height <= dialog.page().viewportSize().height)
+  }
+  assert.ok(await complete.evaluate(button => {
+    const footer = button.closest('footer').getBoundingClientRect()
+    return Math.abs(button.getBoundingClientRect().right - footer.right) < 1
+  }))
+  await complete.click()
+}

@@ -125,15 +125,15 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
       <p>{preview.summary}</p><ul>{preview.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
     </div>}
     {preview.state === 'ready' && <>
-      <div className="inspection-print-controls">
-        <p>{preview.pageCount}ページ。「印刷ダイアログを開く」から印刷し、完了したら「印刷完了」を押してください。</p>
+      <p className="inspection-print-instructions">{preview.pageCount}ページ。「印刷ダイアログを開く」から印刷し、完了したら「印刷完了」を押してください。</p>
+      <iframe ref={previewRef} className="inspection-print-preview" src={preview.url} title={`${title}のプレビュー`} onLoad={() => setPreviewLoaded(true)} />
+      <footer className="inspection-print-footer">
+        {printError && <p className="inline-error" role="alert">{printError}</p>}
         <div className="modal-actions">
           <button className="secondary-button" type="button" onClick={openPrintDialog} disabled={!previewLoaded || recording}><Printer size={18} />印刷ダイアログを開く</button>
           {printStarted && <button className="primary-button" type="button" onClick={() => void markPrinted()} disabled={recording}><Printer size={18} />{recording ? '記録中...' : '印刷完了'}</button>}
         </div>
-        {printError && <p className="inline-error" role="alert">{printError}</p>}
-      </div>
-      <iframe ref={previewRef} className="inspection-print-preview" src={preview.url} title={`${title}のプレビュー`} onLoad={() => setPreviewLoaded(true)} />
+      </footer>
     </>}
   </dialog>
 }
