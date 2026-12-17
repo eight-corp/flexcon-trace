@@ -15,8 +15,12 @@ const flexcons = [
   { brand: 'まっしぐら', quantity_kg: 125, record_kind: 'bulk' },
 ].map((item, index) => ({ ...base, ...item, id: `f${index}`, flexcon_no: index + 1, lot_number: String(index + 1) }))
 const data = {
-  flexcon_authorizations: [{ id: 'a', authorization_no: '1', full_name: '台帳確認用', address: '青森県', prefecture: '青森県', feed_rice_variety: '飼料用米品種' }],
-  flexcon_inspection_registrations: [{ id: 'r', authorization_id: 'a', registration_no: 1 }],
+  flexcon_authorizations: [
+    { id: 'a', authorization_no: '1', full_name: '台帳確認用', address: '青森県', prefecture: '青森県', feed_rice_variety: '飼料用米品種' },
+    { id: 'b', authorization_no: '2', full_name: '検査記録なし' },
+    { id: 'c', authorization_no: '3', full_name: '登録番号のみ' },
+  ],
+  flexcon_inspection_registrations: [{ id: 'r', authorization_id: 'a', registration_no: 1 }, { id: 'r2', authorization_id: 'c', registration_no: 2 }],
   flexcon_inspection_flexcons: flexcons,
   flexcon_inspection_paper_bags: [{ ...base, id: 'p1', brand: 'まっしぐら', bag_count: 3 }],
   flexcon_inspection_weights: [{ weight_type: 'feed_rice', weight_kg: 1000 }, { weight_type: 'branded_rice', weight_kg: 1020 }],
@@ -59,7 +63,7 @@ try {
         let body = []
         if (resource === 'rpc/business_session') body = { ok: true, workerId: 'tester', workerName: '確認用', permissions: { rice_shipping: 'operator' } }
         else if (resource === 'rpc/flexcon_get_undo_status') body = { operation_id: null }
-        else if (resource === 'rpc/flexcon_list_inspection_document_print_status') body = { a: printCounts }
+        else if (resource === 'rpc/flexcon_list_inspection_document_print_status') body = { a: printCounts, b: { grading_notice: 1 } }
         else if (resource === 'rpc/flexcon_inspection_document_print_status') {
           const params = route.request().postDataJSON()
           assert.equal(params.p_authorization_id, 'a')
@@ -85,6 +89,12 @@ try {
       const listStatus = page.locator('.authorization-data-row').first().locator('.authorization-print-column')
       await listStatus.nth(0).getByText('未印刷', { exact: true }).waitFor()
       await listStatus.nth(1).getByText('未印刷', { exact: true }).waitFor()
+      assert.match(await page.title(), /米穀検査管理/)
+      for (const name of ['検査記録なし', '登録番号のみ']) {
+        const emptyPrintColumns = page.locator('.authorization-data-row').filter({ hasText: name }).locator('.authorization-print-column')
+        assert.deepEqual(await emptyPrintColumns.allTextContents(), ['', ''])
+        assert.equal(await emptyPrintColumns.getByRole('button').count(), 0)
+      }
       await listStatus.nth(1).getByRole('button', { name: /検査請求者別検査台帳を印刷/ }).click()
       const ledgerDialog = page.getByRole('dialog', { name: '検査請求者別検査台帳', exact: true })
       await ledgerDialog.getByRole('button', { name: '印刷ダイアログを開く', exact: true }).waitFor()

@@ -228,7 +228,7 @@ export async function generateGradingNoticePdf(records: GradingNoticeRecord[]) {
 
   pdf.setTitle('格付結果通知票')
   pdf.setSubject('検査格付結果通知票')
-  pdf.setCreator('(株)エイト 米穀出荷管理')
+  pdf.setCreator('(株)エイト 米穀検査管理')
   const savedBytes = await pdf.save()
   const savedBuffer = savedBytes.buffer.slice(savedBytes.byteOffset, savedBytes.byteOffset + savedBytes.byteLength) as ArrayBuffer
   return { blob: new Blob([savedBuffer], { type: 'application/pdf' }), pageCount: pages.length }

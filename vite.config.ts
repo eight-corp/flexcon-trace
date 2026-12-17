@@ -13,8 +13,8 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
-          name: '(株)エイト 米穀出荷管理',
-          short_name: '米穀出荷',
+          name: '(株)エイト 米穀検査管理',
+          short_name: '米穀検査',
           description: '米穀のQR出荷管理',
           lang: 'ja',
           theme_color: '#236640',

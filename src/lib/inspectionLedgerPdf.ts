@@ -266,7 +266,7 @@ export async function generateInspectionLedgerPdf({ authorization, records }: In
 
   pdf.setTitle(`検査請求者別検査台帳 ${authorization.fullName}`)
   pdf.setSubject('様式第6号 検査請求者別検査台帳')
-  pdf.setCreator('(株)エイト 米穀出荷管理')
+  pdf.setCreator('(株)エイト 米穀検査管理')
   const savedBytes = await pdf.save()
   const savedBuffer = savedBytes.buffer.slice(savedBytes.byteOffset, savedBytes.byteOffset + savedBytes.byteLength) as ArrayBuffer
   return { blob: new Blob([savedBuffer], { type: 'application/pdf' }), pageCount }

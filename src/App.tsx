@@ -68,7 +68,7 @@ function App() {
   }, [loading, worker])
 
   useEffect(() => {
-    document.title = statementApplication ? '(株)エイト 仕切書読込み' : '(株)エイト 米穀出荷管理'
+    document.title = statementApplication ? '(株)エイト 仕切書読込み' : '(株)エイト 米穀検査管理'
   }, [statementApplication])
 
   useEffect(() => {
@@ -175,7 +175,7 @@ function App() {
         <div className="brand-lockup">
           <span className="brand-mark"><Wheat size={21} aria-hidden="true" /></span>
           <div>
-            <strong>{statementApplication ? '(株)エイト 仕切書読込み' : '(株)エイト 米穀出荷管理'}</strong>
+            <strong>{statementApplication ? '(株)エイト 仕切書読込み' : '(株)エイト 米穀検査管理'}</strong>
             <small>{roleName} / {worker.worker_name}</small>
           </div>
         </div>

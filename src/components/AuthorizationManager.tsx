@@ -704,11 +704,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                   />
                 </td>
                 {PRINT_COLUMNS.map((kind) => <td key={kind} className="authorization-print-column authorization-print-action">
-                  <button type="button" aria-label={`委任状№${record.authorization_no} ${INSPECTION_DOCUMENT_NAMES[kind]}を印刷`}
+                  {inspectionTargetAuthorizationIds?.has(record.id) && <button type="button" aria-label={`委任状№${record.authorization_no} ${INSPECTION_DOCUMENT_NAMES[kind]}を印刷`}
                     onClick={(event) => { event.stopPropagation(); setPrintTarget({ record, kind }) }}>
                     <Printer size={14} aria-hidden="true" />
                     <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[kind] ?? 0 : printCounts} />
-                  </button>
+                  </button>}
                 </td>)}
                 <td>{record.address ?? ''}</td>
                 <td>{record.prefecture ?? ''}</td>
