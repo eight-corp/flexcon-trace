@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseCropYearInput, JapaneseDateInput } from './JapaneseDateInput'
 import { PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
+import { statementInvoiceExemptionErrors, statementReviewWarnings } from '../../supabase/functions/_shared/statement-review-warnings'
 
 type Mode = 'reader' | 'list' | 'master'
 type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
@@ -291,6 +292,14 @@ function statementCalculationError(editor: Editor) {
   return ''
 }
 
+function editorReviewLines(editor: Editor) {
+  return editor.items.map(item => ({ product_name: item.productName, quantity: item.quantity, unit_price: item.unitPrice, amount: item.amount }))
+}
+
+function statementRequiredFieldError(editor: Editor) {
+  return statementInvoiceExemptionErrors(editor.header.invoiceNumber, editorReviewLines(editor))[0] ?? ''
+}
+
 function withCalculatedTotal(editor: Editor): Editor {
   return { ...editor, header: { ...editor.header, totalAmount: String(calculatedTotal(editor.items, editor.header.taxAmount, editor.header.taxTreatment)) } }
 }
@@ -368,14 +377,15 @@ async function resizePhoto(file: File) {
       }
     }
 
-    const [headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64] = await Promise.all([
+    const [headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, lowerDetailRegionBase64] = await Promise.all([
       cropRegion(0.45, 0.02, 0.53, 0.27, 1600, 1_700_000),
       cropRegion(0.6, 0.27, 0.38, 0.16, 1400, 1_400_000, 'grayscale(1) contrast(1.5)'),
       cropRegion(0.02, 0.7, 0.58, 0.22, 1200, 1_400_000),
       cropRegion(0.05, 0.3, 0.9, 0.43, 2200, 3_000_000),
       cropRegion(0, 0.02, 0.83, 0.37, 2000, 2_000_000),
+      cropRegion(0.02, 0.43, 0.96, 0.43, 1800, 1_600_000),
     ])
-    return { imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, mimeType: 'image/jpeg' }
+    return { imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, lowerDetailRegionBase64, mimeType: 'image/jpeg' }
   } finally {
     URL.revokeObjectURL(objectUrl)
   }
@@ -767,7 +777,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const savePendingChanges = async () => {
     if (!canOperate || !editor?.pending || !selectedStatement?.pending || busy) return
-    const calculationError = statementCalculationError(editor)
+    const calculationError = statementCalculationError(editor) || statementRequiredFieldError(editor)
     if (calculationError) return setNotice({ type: 'error', text: calculationError })
     setNotice(null)
     setBusy(true)
@@ -832,7 +842,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const saveStatement = async () => {
     if (!editor || busy || (editor.pending && !canConfirmPending)) return
     if (!editor.pending && editor.id && !isAdmin) return
-    const calculationError = statementCalculationError(editor)
+    const calculationError = statementCalculationError(editor) || statementRequiredFieldError(editor)
     if (calculationError) return setNotice({ type: 'error', text: calculationError })
     if (mode === 'reader' && !editor.id) {
       setBusy(true)
@@ -1134,6 +1144,11 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const statementWarehouse = (statement: StoredStatement) => statement.storage_location_name || masters.find(location => location.id === statement.storage_location_id)?.name || '―'
   const statementConfirmation = (statement: StoredStatement) => !statement.pending && statement.confirmed_by_worker_name && statement.confirmed_at
     ? <span className="purchase-statement-confirmation-info"><Check size={15} aria-hidden="true" />確認者 {statement.confirmed_by_worker_name}（{new Date(statement.confirmed_at).toLocaleString('ja-JP')}）</span> : null
+  const editorWarnings = editor ? statementReviewWarnings({
+    warnings: editor.warnings, invoiceNumber: editor.header.invoiceNumber,
+    lines: editorReviewLines(editor),
+    taxTreatment: editor.header.taxTreatment, taxAmount: editor.header.taxAmount, totalAmount: editor.header.totalAmount,
+  }) : []
   const editorForm = editor && <form className="purchase-statement-editor" noValidate onSubmit={(event) => {
     event.preventDefault()
     if (editor.pending) void savePendingChanges()
@@ -1146,7 +1161,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     </div>
     {editor.pending && !canConfirmPending && <div className="notice warning" role="status">読取者本人は確認できません。修正を保存し、別の担当者に確認を依頼してください。</div>}
     {mode !== 'reader' && notice?.type === 'error' && <div className="notice error" role="alert">{notice.text}</div>}
-    {editor.warnings.length > 0 && <div className="notice warning"><strong>確認が必要な項目</strong>{editor.warnings.map((warning) => <span key={warning}>{warning}</span>)}</div>}
+    {editorWarnings.length > 0 && <div className="notice warning"><strong>確認が必要な項目</strong>{editorWarnings.map((warning) => <span key={warning}>{warning}</span>)}</div>}
     <section className="purchase-statement-common purchase-statement-card"><h3 className="purchase-statement-card-heading">仕切書情報</h3><div className={`purchase-statement-information-layout${selectedStatement?.image_path ? ' has-preview' : ''}`}>
       {selectedStatement && statementImagePreview(selectedStatement)}
       <div className="purchase-statement-common-grid">

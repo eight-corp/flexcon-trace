@@ -104,7 +104,8 @@ try {
         const exempt = { product_name: '免税', amount: -100 }
         const items = Number(number) === 101 ? [exempt, ...validItems()] : Number(number) === 102 ? [exempt] : validItems()
         await rpc('reader', 'flexcon_purchase_queue_complete', { p_job_id: job.id, p_lease_token: job.leaseToken,
-          p_header: { ...validHeader(number), statement_date: date, document_recipient: 'Reader' }, p_items: items, p_warnings: ['元画像で数量を確認してください'] })
+          p_header: { ...validHeader(number), invoice_number: '', statement_date: date, document_recipient: 'Reader' }, p_items: items,
+          p_warnings: ['元画像で数量を確認してください', 'インボイス登録番号が記載されていません。', '荷姿のみの記載のため、直上の明細から品名を引き継ぎました。'] })
       }
     }
     const createPage = async actor => {
@@ -363,6 +364,8 @@ try {
       assert.equal(await reader.getByRole('button', { name: '確認して確定', exact: true }).count(), 0)
       const readerEditor = reader.getByRole('region', { name: '仕切書を確認', exact: true })
       assert.equal(await readerEditor.getByText('荷姿', { exact: true }).count(), 0)
+      assert.equal(await readerEditor.getByText('インボイス登録番号が記載されていません。', { exact: true }).count(), 0)
+      assert.equal(await readerEditor.getByText('荷姿のみの記載のため、直上の明細から品名を引き継ぎました。', { exact: true }).count(), 0)
       const detailImage = readerEditor.locator('button.purchase-statement-file-link')
       assert.match(await detailImage.textContent(), /\.jpg$/)
       await readerEditor.getByRole('img', { name: '仕切書の原画像', exact: true }).waitFor()
@@ -376,6 +379,8 @@ try {
       await readerEditor.getByLabel('仕入先', { exact: true }).fill('撮影者が修正した仕入先')
       const readerTotal = readerEditor.locator('.purchase-statement-common label').filter({ hasText: '税込合計金額' }).locator('input')
       const saveChanges = readerEditor.getByRole('button', { name: '修正を保存', exact: true })
+      await saveChanges.click()
+      await readerEditor.getByRole('alert').filter({ hasText: '免税額の入力が必須' }).waitFor()
       await readerEditor.getByRole('button', { name: '明細を追加', exact: true }).click()
       const added = readerEditor.locator('.purchase-statement-details tbody tr').last()
       await added.locator('td[data-label="品名"] input').fill('追加品目')

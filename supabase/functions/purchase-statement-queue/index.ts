@@ -1,4 +1,5 @@
 import { analyzePurchaseStatement, StatementReadError, validateAnalysisInput, type AnalysisInput } from '../analyze-purchase-statement/index.ts'
+import { statementReviewWarnings } from '../_shared/statement-review-warnings.ts'
 
 const origins = new Set(['https://eight-corp.github.io', 'http://localhost:5173', 'http://127.0.0.1:5173'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -64,13 +65,17 @@ export function reviewPayload(statement: Record<string, unknown>) {
   let cropYear: string | null = null
   const warnings = Array.isArray(statement.warnings) ? statement.warnings.filter((value): value is string => typeof value === 'string') : []
   const items = statement.lines.map((line: Record<string, unknown>, index: number) => {
-    const year = Number(line.crop_year)
-    if (Number.isInteger(year) && year >= 1900 && year <= 2100) cropYear = String(year)
-    else if (!cropYear) warnings.push(`${index + 1}行目の産年を読み取れず、直前の産年もありません。`)
     const product = text(line.product_name)
-    return { crop_year: cropYear, origin: text(line.origin), product_name: product,
+    const isExemption = product === '免税'
+    if (!isExemption) {
+      const year = Number(line.crop_year)
+      if (Number.isInteger(year) && year >= 1900 && year <= 2100) cropYear = String(year)
+      else if (!cropYear) warnings.push(`${index + 1}行目の産年を読み取れず、直前の産年もありません。`)
+    }
+    const amount = Number(line.amount)
+    return { crop_year: isExemption ? null : cropYear, origin: text(line.origin), product_name: product,
       quantity: positive(line.quantity), unit: text(line.unit), unit_price: positive(line.unit_price),
-      amount: product === '免税' && Number.isFinite(Number(line.amount)) && Number(line.amount) !== 0 ? -Math.abs(Number(line.amount)) : positive(line.amount) }
+      amount: Number.isFinite(amount) && amount !== 0 ? (isExemption ? -Math.abs(amount) : amount) : null }
   })
   return { header: {
     statement_date: text(statement.statement_date).match(/^\d{4}-\d{2}-\d{2}$/)?.[0] ?? '',
@@ -79,7 +84,10 @@ export function reviewPayload(statement: Record<string, unknown>) {
     payment_method: ['cash', 'transfer'].includes(text(statement.payment_method)) ? text(statement.payment_method) : '',
     tax_treatment: ['exclusive', 'inclusive'].includes(text(statement.tax_treatment)) ? text(statement.tax_treatment) : '',
     tax_rate: positive(statement.tax_rate), tax_amount: positive(statement.tax_amount), total_amount: positive(statement.total_amount), invoice_number: text(statement.invoice_number),
-  }, items, warnings: [...new Set(warnings.filter(Boolean))] }
+  }, items, warnings: statementReviewWarnings({
+    warnings, invoiceNumber: statement.invoice_number, lines: items,
+    taxTreatment: statement.tax_treatment, taxAmount: statement.tax_amount, totalAmount: statement.total_amount,
+  }) }
 }
 
 type ClaimedJob = { id: string; leaseToken: string; payloadPath: string }

@@ -24,6 +24,7 @@ test('purchase statements remain isolated until a different operator confirms', 
     await assert.rejects(rpc('reviewer', 'flexcon_confirm_purchase_statement', confirm), /元画像/)
     await db.query("update flexcon_purchase_statement_drafts set image_path=id::text||'/original.jpg' where id=$1", [id])
     await assert.rejects(rpc('reviewer', 'flexcon_confirm_purchase_statement', { ...confirm, p_items: [{ ...validItems()[0], quantity: null }] }), /数量/)
+    await assert.rejects(rpc('reviewer', 'flexcon_confirm_purchase_statement', { ...confirm, p_header: { ...validHeader(), invoice_number: '' } }), /免税額の入力が必須/)
     assert.equal((await db.query('select count(*)::int as count from flexcon_purchase_statements')).rows[0].count, 1)
     const confirmedId = await rpc('reviewer', 'flexcon_confirm_purchase_statement', confirm)
     assert.equal(await rpc('reviewer', 'flexcon_confirm_purchase_statement', confirm), confirmedId)
@@ -41,6 +42,12 @@ test('purchase statements remain isolated until a different operator confirms', 
     assert.deepEqual((await db.query('select * from flexcon_purchase_statements where id=$1', [confirmedId])).rows[0], confirmed)
     assert.equal(await rpc('admin', 'flexcon_save_purchase_statement', { ...edit, p_worker_id: 'admin' }), confirmedId)
     assert.equal((await db.query('select issuer from flexcon_purchase_statements where id=$1', [confirmedId])).rows[0].issuer, '修正済み仕入先')
+    const noInvoice = { ...edit, p_worker_id: 'admin', p_header: { ...validHeader(), invoice_number: '', total_amount: 1080 } }
+    await assert.rejects(rpc('admin', 'flexcon_save_purchase_statement', noInvoice), /免税額の入力が必須/)
+    await assert.rejects(rpc('admin', 'flexcon_save_purchase_statement', { ...noInvoice, p_header: { ...noInvoice.p_header, invoice_number: 'T123456789012' } }), /13桁/)
+    const exemptionItems = [...validItems(), { product_name: '免税', amount: -20 }]
+    await assert.rejects(rpc('admin', 'flexcon_save_purchase_statement', { ...edit, p_worker_id: 'admin', p_items: exemptionItems }), /インボイス番号がある仕切書に免税明細/)
+    assert.equal(await rpc('admin', 'flexcon_save_purchase_statement', { ...noInvoice, p_items: exemptionItems }), confirmedId)
     assert.deepEqual((await db.query('select * from flexcon_purchase_statements where id=$1', [legacyId])).rows[0], legacy)
     await assert.rejects(rpc('reader', 'flexcon_save_purchase_statement', { p_worker_id: 'reader', p_statement_id: null, p_source_type: 'camera', p_header: validHeader('BYPASS'), p_items: validItems() }), /確認待ち/)
     await assert.rejects(rpc('reader', 'flexcon_submit_purchase_statement', { ...submit, p_draft_id: randomUUID(), p_items: [] }), /読取明細/)

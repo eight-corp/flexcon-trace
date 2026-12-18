@@ -65,10 +65,10 @@ test('queue edge saves images before AI, authenticates every action, retries upl
           { ...item, product_name: 'にんにくAB2L（13c）' },
           { product_name: '（1c.16k）' },
           { ...item, origin: '', crop_year: '', product_name: '（1c.16k）', quantity: 36, unit: 'kg' },
-          { ...item, crop_year: '', product_name: '免税', amount: 30 },
         ]
-        const result = taxOnly ? { tax_treatment: 'inclusive' } : { ...validHeader('EDGE'), document_recipient: documentRecipient,
+        const result = taxOnly ? { tax_treatment: 'inclusive' } : { ...validHeader('EDGE'), invoice_number: '', document_recipient: documentRecipient,
           document_addressee: '見本宛先株式会社', issuer: documentIssuer,
+          exemption_amounts: providerFailure === 'no-lines' ? [] : [30],
           lines: providerFailure === 'no-lines' ? [] : lines, warnings: ['確認事項'] }
         return json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] })
       }
@@ -97,7 +97,44 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       EdgeRuntime: { waitUntil: task => tasks.push(task) } }
     const engineExports = {}
     const transpile = source => ts.transpile(source, { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.CommonJS })
-    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').replace('import.meta.main', 'false')), { ...globals, exports: engineExports })
+    const warningExports = {}
+    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/_shared/statement-review-warnings.ts', 'utf8')), { ...globals, exports: warningExports })
+    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').replace('import.meta.main', 'false')), { ...globals, exports: engineExports, require: () => warningExports })
+    const reviewWarnings = input => Array.from(warningExports.statementReviewWarnings(input))
+    const informational = [
+      '仕入先の登録番号が確認できませんでした。原本を確認してください。',
+      '明細8行目の品名が免税のため、指示通りproduct_nameを免税、amountを負数として処理しました。',
+      '明細2行目は荷姿のみの記載のため、直上の明細から産年、産地、品名を引き継ぎました。',
+      'インボイス登録番号が記載されていません。',
+    ]
+    const regularLine = { product_name: '見本', quantity: 2, unit_price: 10000, amount: 20000 }
+    const exemptionLine = { product_name: '免税', amount: -296 }
+    const correctExemption = { warnings: [...informational, '税込合計金額の読取値19,704円が、税区分に基づく明細合計の計算結果（20,000円）と一致しません。原本を確認してください。'], invoiceNumber: '', lines: [regularLine, exemptionLine], totalAmount: 19704, taxTreatment: 'inclusive', taxAmount: 1481 }
+    assert.deepEqual(reviewWarnings(correctExemption), [])
+    const missingExemption = { ...correctExemption, warnings: informational, lines: [regularLine] }
+    assert.deepEqual(reviewWarnings(missingExemption), ['免税の読取情報がありますが免税明細がありません。登録番号が空欄のため、免税額を原本で確認してください。'])
+    assert.deepEqual(reviewWarnings({ ...missingExemption, totalAmount: 20000 }), ['インボイス番号が空欄の仕切書は免税額の入力が必須です。原本の免税行を確認してください。'])
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: ['インボイス番号が空欄の仕切書は免税額の入力が必須です。原本の免税行を確認してください。'] }), ['インボイス番号が空欄の仕切書は免税額の入力が必須です。原本の免税行を確認してください。'])
+    assert.deepEqual(reviewWarnings({ ...correctExemption, invoiceNumber: 'Ｔ１２３４５６７８９０１２' }), ['インボイス番号の数字が12桁です（13桁必要）。原本を確認してください。'])
+    assert.deepEqual(reviewWarnings({ ...correctExemption, invoiceNumber: 'T1234567890123' }), ['インボイス番号がある仕切書に免税明細が含まれています。原本を確認してください。'])
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [], invoiceNumber: 'T1234567890123', totalAmount: 20000 }), [])
+    assert.deepEqual(reviewWarnings({ ...correctExemption, lines: [regularLine, { ...exemptionLine, amount: null }], warnings: [] }), ['2行目の免税額をマイナス金額で入力してください。'])
+    assert.deepEqual(reviewWarnings({ ...correctExemption, invoiceNumber: 'T1234567890123', lines: [{ ...regularLine, amount: 19000 }], warnings: [informational[2]] }), ['1行目の金額が数量×単価（20,000円）と一致しません。原本を確認してください。'])
+    assert.deepEqual(reviewWarnings({ ...correctExemption, warnings: ['仕入先を特定できません。原本の右上、No.と登録番号の間の手書き行を確認してください。'] }), ['仕入先を特定できません。原本の右上、No.と登録番号の間の手書き行を確認してください。'])
+    const separateExemption = { lines: [regularLine], exemption_amounts: [296], warnings: [] }
+    engineExports.reconcileExemptionRows(separateExemption)
+    assert.equal(separateExemption.lines[1].product_name, '免税')
+    assert.equal(separateExemption.lines[1].amount, -296)
+    const duplicateExemption = { lines: [regularLine, exemptionLine], exemption_amounts: [296], warnings: [] }
+    engineExports.reconcileExemptionRows(duplicateExemption)
+    assert.equal(duplicateExemption.lines.length, 2)
+    const unresolvedExemption = { lines: [regularLine, { product_name: '免税', amount: 0 }], exemption_amounts: [296], warnings: [] }
+    engineExports.reconcileExemptionRows(unresolvedExemption)
+    assert.equal(unresolvedExemption.lines[1].amount, -296)
+    const carriedOverExemption = { lines: [regularLine, { product_name: '見本', quantity: 0, unit_price: 0, amount: -296 }], exemption_amounts: [296], warnings: [] }
+    engineExports.reconcileExemptionRows(carriedOverExemption)
+    assert.equal(carriedOverExemption.lines.length, 2)
+    assert.equal(carriedOverExemption.lines[1].product_name, '免税')
     const taxExample = (tax_treatment, tax_amount, total_amount, warnings = []) => ({
       tax_treatment, tax_rate: 8, tax_amount, total_amount,
       lines: [{ product_name: '見本', amount: 51000 }], warnings,
@@ -122,11 +159,11 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     engineExports.validateStatementTax(exemption)
     assert.equal(exemption.warnings.length, 0)
     const queueExports = {}
-    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/purchase-statement-queue/index.ts', 'utf8')), { ...globals, exports: queueExports, require: () => engineExports })
+    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/purchase-statement-queue/index.ts', 'utf8')), { ...globals, exports: queueExports, require: name => name.includes('_shared') ? warningExports : engineExports })
     const invoke = (body, actor = 'reader', workerSecret = '') => handler(new Request('https://edge.test', { method: 'POST',
       headers: workerSecret ? { 'x-queue-secret': workerSecret } : { apikey: 'test', authorization: 'Bearer test', 'x-business-session': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
     const id = crypto.randomUUID()
-    const enqueue = { action: 'enqueue', jobId: id, image: { imageBase64: '/9j/', mimeType: 'image/jpeg', headerRegionBase64: '/9j/', taxRegionBase64: '/9j/', detailRegionBase64: '/9j/', recipientRegionBase64: '/9j/AA==', productMasterNames: ['青天のへきれき'], originMasterNames: ['青森'] } }
+    const enqueue = { action: 'enqueue', jobId: id, image: { imageBase64: '/9j/', mimeType: 'image/jpeg', headerRegionBase64: '/9j/', taxRegionBase64: '/9j/', detailRegionBase64: '/9j/', recipientRegionBase64: '/9j/AA==', lowerDetailRegionBase64: '/9j/BB==', productMasterNames: ['青天のへきれき'], originMasterNames: ['青森'] } }
     const denied = await invoke(enqueue, 'viewer')
     assert.equal(denied.status, 400)
     assert.equal((await denied.json()).reason, 'access_denied')
@@ -161,7 +198,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     assert.equal(Number(draft.items[1].quantity), 36)
     assert.equal(draft.items[1].unit, 'kg')
     assert.equal(draft.items[2].amount, -30)
-    assert.equal(draft.items[2].crop_year, '2026')
+    assert.equal(draft.items[2].crop_year, null)
     assert.ok(draft.items.every(item => !Object.hasOwn(item, 'package_type')))
     assert.ok(draft.warnings.includes('確認事項'))
     const providerCalls = calls.filter(call => call.url.hostname === 'generativelanguage.googleapis.com')
@@ -173,8 +210,12 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const recipientPart = statementRequest.contents[0].parts.findIndex(part => part.text?.includes('左上を拡大した担当者欄'))
     assert.ok(recipientPart >= 0)
     assert.equal(statementRequest.contents[0].parts[recipientPart + 1].inlineData.data, enqueue.image.recipientRegionBase64)
+    const lowerPart = statementRequest.contents[0].parts.findIndex(part => part.text?.includes('明細表下半分と合計欄'))
+    assert.ok(lowerPart >= 0)
+    assert.equal(statementRequest.contents[0].parts[lowerPart + 1].inlineData.data, enqueue.image.lowerDetailRegionBase64)
     const schema = statementRequest.generationConfig.responseSchema
     assert.ok(schema.required.includes('document_recipient'))
+    assert.ok(schema.required.includes('exemption_amounts'))
     assert.equal(Object.hasOwn(schema.properties.lines.items.properties, 'package_type'), false)
     assert.equal(schema.properties.lines.items.required.includes('package_type'), false)
     assert.equal((await invoke({ action: 'signed-url', jobId: id }, 'viewer')).status, 200)

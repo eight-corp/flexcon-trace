@@ -40,6 +40,7 @@ export async function purchaseStatementDatabase() {
   })
   await db.exec(fs.readFileSync('supabase/migrations/202610070002_purchase_statement_review.sql', 'utf8'))
   await db.exec(fs.readFileSync('supabase/migrations/20261218063947_purchase_statement_confirmed_admin_edits.sql', 'utf8'))
+  await db.exec(fs.readFileSync('supabase/migrations/20261218065355_purchase_statement_require_exemption_without_invoice.sql', 'utf8'))
   return { db, rpc, legacyId }
 }
 

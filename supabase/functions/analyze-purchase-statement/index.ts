@@ -1,3 +1,5 @@
+import { statementReviewWarnings } from '../_shared/statement-review-warnings.ts'
+
 const allowedOrigins = new Set([
   'https://eight-corp.github.io',
   'http://localhost:5173',
@@ -156,6 +158,7 @@ async function generateStatement(
   paymentRegionBase64: string,
   detailRegionBase64: string,
   recipientRegionBase64: string,
+  lowerDetailRegionBase64: string,
   productMasterNames: string[],
   originMasterNames: string[],
 ) {
@@ -190,6 +193,10 @@ async function generateStatement(
             ...(detailRegionBase64 ? [
               { text: '同じ画像の明細表を拡大した補助画像。品名、数量、単価、金額はこの画像を優先し、筆跡を一文字ずつ確認する:' },
               { inlineData: { mimeType, data: detailRegionBase64 } },
+            ] : []),
+            ...(lowerDetailRegionBase64 ? [
+              { text: '同じ画像の明細表下半分と合計欄の補助画像。最終の明細行、特に「合計」の直上にある手書きの「免税」と右端の対応金額を確認する。明細表下の消費税額とは別である。免税行が写っていれば独立した明細とexemption_amountsの両方に記録し、金額を合計差から推測しない:' },
+              { inlineData: { mimeType, data: lowerDetailRegionBase64 } },
             ] : []),
             ...(recipientRegionBase64 ? [
               { text: '同じ原画像の左上を拡大した担当者欄の補助画像。印刷された「担当者」の直後から「様」の直前まで、手書きの名字を最後の一文字まで確認する。文字数を仮定せず、途中で省略しない。欄が見切れていたら全体画像で補う:' },
@@ -271,6 +278,7 @@ const responseSchema = {
     tax_amount: { type: 'NUMBER' },
     total_amount: { type: 'NUMBER' },
     invoice_number: { type: 'STRING' },
+    exemption_amounts: { type: 'ARRAY', items: { type: 'NUMBER' } },
     lines: {
       type: 'ARRAY',
       items: {
@@ -289,7 +297,7 @@ const responseSchema = {
     },
     warnings: { type: 'ARRAY', items: { type: 'STRING' } },
   },
-  required: ['statement_date', 'document_number', 'document_recipient', 'document_addressee', 'issuer', 'payment_method', 'tax_treatment', 'tax_rate', 'tax_amount', 'total_amount', 'invoice_number', 'lines', 'warnings'],
+  required: ['statement_date', 'document_number', 'document_recipient', 'document_addressee', 'issuer', 'payment_method', 'tax_treatment', 'tax_rate', 'tax_amount', 'total_amount', 'invoice_number', 'exemption_amounts', 'lines', 'warnings'],
 }
 
 function validateStatementIssuer(statement: Record<string, unknown>) {
@@ -350,6 +358,13 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
     const hasNumbers = quantity !== 0 || unitPrice !== 0 || amount !== 0
     const hasQuantityAndUnitPrice = quantity !== 0 && unitPrice !== 0
 
+    if (rawProductName === '免税') {
+      line.product_name = '免税'
+      line.amount = amount === 0 ? 0 : -Math.abs(amount)
+      normalized.push(line)
+      continue
+    }
+
     if (!hasNumbers) {
       if (rawProductName && rawProductName !== '免税') previousProductName = rawProductName
       if (rawOrigin) previousOrigin = rawOrigin
@@ -373,6 +388,39 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
 
   statement.lines = normalized
   return statement
+}
+
+export function reconcileExemptionRows(statement: Record<string, unknown>) {
+  const evidence = Array.isArray(statement.exemption_amounts)
+    ? statement.exemption_amounts.filter((amount): amount is number => typeof amount === 'number' && Number.isFinite(amount)).map(amount => Math.abs(amount))
+    : []
+  delete statement.exemption_amounts
+  if (!Array.isArray(statement.lines) || evidence.length === 0) return
+  const lines = statement.lines as Record<string, unknown>[]
+  const remaining = lines.filter(line => line.product_name === '免税')
+  const unmatched: number[] = []
+  for (const amount of evidence) {
+    const index = remaining.findIndex(line => Math.abs(Number(line.amount) || 0) === amount)
+    if (index >= 0) remaining.splice(index, 1)
+    else unmatched.push(amount)
+  }
+  for (const amount of unmatched) {
+    const line = remaining.shift()
+    if (!line) {
+      // If the separate read identifies a negative amount that was assigned
+      // a carried-over product name, correct that single matching row.
+      const candidates = amount > 0 ? lines.filter(item => item.product_name !== '免税'
+        && Number(item.amount) === -amount && !Number(item.quantity) && !Number(item.unit_price)) : []
+      const exemption = { crop_year: '', origin: '', product_name: '免税', quantity: 0, unit: '', unit_price: 0, amount: -amount }
+      if (candidates.length === 1) Object.assign(candidates[0], exemption)
+      else lines.push(exemption)
+    } else if (!Number(line.amount)) {
+      line.amount = -amount
+    } else if (amount > 0) {
+      const warnings = Array.isArray(statement.warnings) ? statement.warnings : []
+      statement.warnings = [...warnings, '免税金額の読取結果が不一致です。原本の免税行を確認してください。']
+    }
+  }
 }
 
 export function validateStatementTax(statement: Record<string, unknown>) {
@@ -443,11 +491,11 @@ const prompt = `
 - tax_rate: 明細表の下にある「税率」欄の記入値をパーセントの数値で返す（10%なら10）。見えなければ0。
 - tax_amount: 明細表の下、「消費税額等」の右に記入された税額を数値で返す。税込合計金額の欄や計算による推定値は使わない。見えなければ0。
 - total_amount: 明細表の下、右側の「税込合計金額」欄に記入された最終金額を返す。直上の「合計」行や消費税額等の欄とは別に読む。見えなければ0。
-- invoice_number: 右上の仕入先名の下、「登録番号」に続くTから始まる番号を、数字の順序を変えずに読む。右上のNo.は使わない。見えなければ空文字。
+- invoice_number: 右上の仕入先名の下、「登録番号」に続くTから始まる番号を、数字の順序を変えずに読む。右上のNo.は使わない。番号の記載がない場合は空文字とし、確認事項にしない。一部が判読できない場合は数字を補わず、実際に読めた文字だけを返す。数字の桁数が13桁に不足する場合は確認事項とする。
 
 明細項目:
 - 基本は、印刷された表の1行を1明細として上から順番に返す。
-- 数量・単価・金額がすべて空欄の行は、独立した明細としてlinesへ入れない。その行の品名、産地、産年は次の数値入り行へ引き継ぐための情報として使う。荷姿だけの補足行は読み飛ばす。
+- 数量・単価・金額がすべて空欄の行は、独立した明細としてlinesへ入れない。その行の品名、産地、産年は次の数値入り行へ引き継ぐための情報として使う。荷姿だけの補足行は読み飛ばす。ただし「免税」と明記された行は金額が判読できなくても独立した明細として返す。
 - 数量列と単価列の両方に値がある行は必ず独立した明細にする。その行の品名欄が「18俵×2フレコン＋203kg」や「（1c.16k）」のような荷姿だけの場合は、直近の上の明細にある産年、産地、品名をそれぞれcrop_year、origin、product_nameへ引き継ぐ。
 - 荷姿は出力しない。品名に併記された「（13c）」「（1c.16k）」などの容器・内訳表記も品名から除く。AB2LやCMなどの等級・サイズは品名の一部として残す。
 - crop_year: その明細に明記された産年を西暦4桁で返す。和暦は西暦へ変換する。省略されている行は推測せず空文字。
@@ -455,15 +503,17 @@ const prompt = `
 - product_name: 産地を除いた品名だけを返す（例: 「青森 青天のへきれき」なら「青天のへきれき」）。産年と荷姿も除く。手書きの一文字ずつを確認し、特に米の銘柄を字形が似た別銘柄へ勝手に置き換えない。「青天のへきれき」は一つの正式な銘柄名であり、「萩のきらめき」と読み替えない。品名マスタ候補が提示され、画像の筆跡と一致する候補がある場合はその正式表記を使う。
 - 品名欄に「〃」などの同上記号と、その行固有の等級・サイズが併記されている場合は、直前の品名の共通部分だけを引き継ぎ、等級・サイズは現在の行に書かれた値を使う。産地の記載がなければ仕入先住所などから推測しない。
 - 品名が「免税」の行は商品名ではなく、インボイス登録番号のない仕入元に対する金額を表す明細である。「免税」をproduct_nameへそのまま入れ、対応する金額の絶対値に必ずマイナス符号を付けてamountへ返し、他の商品明細へ合算しない。画像上ですでにマイナスならそのまま負数にする。数量が記載されていなければquantityは0とし、架空の数量を補わない。
+- exemption_amounts: 明細表の最終行まで再確認し、画像に実際に「免税」と書かれた行の右端の金額を、行の順に配列へ入れる。特に合計欄の直上を見落とさない。金額が判読できない免税行は0を入れる。免税行がなければ空配列。登録番号がないことや合計との金額差だけで免税行を推測しない。同じ免税行はlinesにも必ず含める。
+- この仕切書ではインボイス番号が未記載の場合、免税額の明細が必須である。番号が空欄なら必ず明細の下部と合計欄の直上を再確認し、実際に記載された免税額を漏らさず読む。金額が見つからない、または判読できない場合は確認事項とし、差額から金額を補わない。インボイス番号の数字13桁が記載されているのに免税行も見える場合は、両方の読取内容を保持して確認事項にする。
 - quantity: 印刷されたタイトル行「数量」の真下にある数量列の同じ行のセルだけから数値を返す。品名列や荷姿の括弧内にある「18俵×4フレコン」「50kg×6本」などの数値は、絶対にquantityへ使わない。数量列が空欄なら0。
 - unit: 数量列の同じセルに数量と一緒に書かれた単位だけを返す（例: 本、袋、俵、kg）。品名列や括弧内の単位を使わない。見えなければ空文字。
 - unit_price: 「単価」見出し直下の同じ行の数値を返す。見えなければ0。
 - amount: 右端「金額」見出し直下の同じ行に記入された金額を返す。表下の合計や数量×単価から補った値は使わない。見えなければ0。
 
-明細ごとに数量×単価と金額を照合する。消費税額・税込合計金額は画像の記載値をそのまま返し、税額や合計の計算・不一致の判定はシステムで実施するためwarningsに記載しない。明細ごとの不一致、読めない文字、確信の低い箇所は作り足さず、warningsへ日本語で記載する。
+明細ごとに数量×単価と金額を照合する。消費税額・税込合計金額は画像の記載値をそのまま返し、税額や合計の計算・不一致の判定はシステムで実施するためwarningsに記載しない。明細ごとの不一致、読めない必要項目、確信の低い箇所だけをwarningsへ日本語で記載する。免税の通常処理や数量・単価の空欄、荷姿のみの記載や上の行からの引き継ぎ、登録番号が未記載であることは確認事項にしない。免税金額が不明、必要な品名・数量・単価・金額が判読できない、または計算上の不整合がある場合のみ、該当する箇所を具体的に記載する。
 `
 
-export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; recipientRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
+export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; recipientRegionBase64?: string; lowerDetailRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
 
 export async function analyzePurchaseStatement(body: AnalysisInput, trace: AnalysisTrace = { attemptId: crypto.randomUUID() }) {
     validateAnalysisInput(body)
@@ -475,6 +525,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     const paymentRegionBase64 = body.paymentRegionBase64 ?? ''
     const detailRegionBase64 = body.detailRegionBase64 ?? ''
     const recipientRegionBase64 = body.recipientRegionBase64 ?? ''
+    const lowerDetailRegionBase64 = body.lowerDetailRegionBase64 ?? ''
     const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string').map(name => name.trim()).filter(Boolean).slice(0, 100) : []
     const productMasterNames = names(body.productMasterNames)
     const originMasterNames = names(body.originMasterNames)
@@ -483,7 +534,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     const fallbackModel = Deno.env.get('GEMINI_FALLBACK_MODEL') || 'gemini-3.7-flash'
     const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))]
     const [statementResult, taxResult] = await Promise.allSettled([
-      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, productMasterNames, originMasterNames),
+      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, lowerDetailRegionBase64, productMasterNames, originMasterNames),
       classifyTaxTreatment(trace, models.at(-1) ?? models[0], geminiApiKey, mimeType, taxRegionBase64),
     ])
     if (statementResult.status === 'rejected') throw statementResult.reason
@@ -504,6 +555,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
       const parsed: unknown = JSON.parse(responseText)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new StatementReadError('invalid_result')
       statement = normalizeStatementLines(parsed as Record<string, unknown>, originMasterNames)
+      reconcileExemptionRows(statement)
     } catch { throw new StatementReadError('invalid_result') }
     if (!Array.isArray(statement.lines)) throw new StatementReadError('invalid_result')
     if (statement.lines.length === 0) throw new StatementReadError('no_lines')
@@ -518,13 +570,17 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
       }
     }
     validateStatementTax(statement)
+    statement.warnings = statementReviewWarnings({
+      warnings: statement.warnings, invoiceNumber: statement.invoice_number, lines: statement.lines as Record<string, unknown>[],
+      taxTreatment: statement.tax_treatment, taxAmount: statement.tax_amount, totalAmount: statement.total_amount,
+    })
     return { statement, provider: 'gemini', model: models[0] }
 }
 
 export function validateAnalysisInput(body: AnalysisInput) {
   if (!body || typeof body !== 'object' || !body.imageBase64) throw new StatementReadError('missing_image')
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(body.mimeType ?? '')) throw new StatementReadError('invalid_format')
-  for (const [key, maximum] of Object.entries({ imageBase64: 12_000_000, headerRegionBase64: 4_000_000, taxRegionBase64: 4_000_000, paymentRegionBase64: 4_000_000, detailRegionBase64: 6_000_000, recipientRegionBase64: 4_000_000 })) {
+  for (const [key, maximum] of Object.entries({ imageBase64: 12_000_000, headerRegionBase64: 4_000_000, taxRegionBase64: 4_000_000, paymentRegionBase64: 4_000_000, detailRegionBase64: 6_000_000, recipientRegionBase64: 4_000_000, lowerDetailRegionBase64: 4_000_000 })) {
     const value = body[key as keyof AnalysisInput] ?? ''
     if (typeof value !== 'string') throw new StatementReadError('invalid_image')
     if (value.length > maximum) throw new StatementReadError('image_too_large')

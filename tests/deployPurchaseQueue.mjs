@@ -5,9 +5,10 @@ import vm from 'node:vm'
 const output = path.resolve(process.argv[2] || '../../artifacts/purchase-statement-queue')
 fs.mkdirSync(output, { recursive: true })
 // Flatten the local dependency for the dashboard editor, preserving every OCR rule verbatim.
-const engine = fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').split('if (import.meta.main) Deno.serve')[0]
-const worker = fs.readFileSync('supabase/functions/purchase-statement-queue/index.ts', 'utf8').replace(/^import .*\r?\n/, '')
-fs.writeFileSync(path.join(output, 'queue-function.ts'), engine + '\n' + worker)
+const warningRules = fs.readFileSync('supabase/functions/_shared/statement-review-warnings.ts', 'utf8')
+const engine = fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').split('if (import.meta.main) Deno.serve')[0].replace(/^import .*\r?\n/, '')
+const worker = fs.readFileSync('supabase/functions/purchase-statement-queue/index.ts', 'utf8').replace(/^(?:import .*\r?\n)+/, '')
+fs.writeFileSync(path.join(output, 'queue-function.ts'), warningRules + '\n' + engine + '\n' + worker)
 if (process.argv.includes('--function-only')) {
   console.log(output)
   process.exit(0)
