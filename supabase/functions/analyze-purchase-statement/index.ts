@@ -370,6 +370,56 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
   return statement
 }
 
+export function validateStatementTax(statement: Record<string, unknown>) {
+  // Arithmetic is based on the final tax classification, not the AI's preliminary answer.
+  const warnings = Array.isArray(statement.warnings) ? statement.warnings.filter((warning): warning is string => typeof warning === 'string') : []
+  statement.warnings = warnings.flatMap(warning => {
+    let removedTaxCalculation = false
+    return warning.split(/(?<=。)/).filter(sentence => {
+      const taxCalculation = /消費税(?:額)?|税額|税込合計金額/.test(sentence)
+        && /計算|算出|一致|差額|差異|合いません|端数/.test(sentence)
+        && !/判読|不鮮明|読み取れ|読めない|見えない|記載がない/.test(sentence)
+      if (taxCalculation) {
+        removedTaxCalculation = true
+        return false
+      }
+      if (removedTaxCalculation && /^\s*記載値.*採用しました。?\s*$/.test(sentence)) return false
+      removedTaxCalculation = false
+      return true
+    }).join('').trim() || []
+  })
+
+  const treatment = statement.tax_treatment
+  if (treatment !== 'inclusive' && treatment !== 'exclusive') return
+  if (!Array.isArray(statement.lines) || !statement.lines.length) return
+  const lines = statement.lines as Record<string, unknown>[]
+  if (lines.some(line => typeof line.amount !== 'number' || !Number.isFinite(line.amount) || line.amount === 0)) return
+  const taxRate = statement.tax_rate
+  const taxAmount = statement.tax_amount
+  if (typeof taxAmount !== 'number' || !Number.isFinite(taxAmount) || taxAmount < 0) return
+  const yen = (value: number) => `${value.toLocaleString('ja-JP')}円`
+  const detailTotal = lines.reduce((sum, line) => sum + (line.product_name === '免税' ? -Math.abs(Number(line.amount)) : Number(line.amount)), 0)
+  const newWarnings = statement.warnings as string[]
+
+  // Exemption/adjustment rows require separate accounting treatment; do not assume the taxable base.
+  if (typeof taxRate === 'number' && Number.isFinite(taxRate) && taxRate > 0 && detailTotal > 0
+    && lines.every(line => line.product_name !== '免税' && Number(line.amount) > 0)) {
+    const expected = detailTotal * taxRate / (treatment === 'inclusive' ? 100 + taxRate : 100)
+    const minimum = Math.floor(expected)
+    const maximum = Math.ceil(expected)
+    if (taxAmount !== minimum && taxAmount !== maximum) {
+      const expectedText = minimum === maximum ? yen(minimum) : `${yen(minimum)}〜${yen(maximum)}`
+      newWarnings.push(`消費税額の読取値${yen(taxAmount)}が、${treatment === 'inclusive' ? '税込' : '税抜'}明細合計${yen(detailTotal)}・税率${taxRate}%の計算結果（${expectedText}）と一致しません。原本を確認してください。`)
+    }
+  }
+
+  const totalAmount = statement.total_amount
+  const expectedTotal = detailTotal + (treatment === 'exclusive' ? taxAmount : 0)
+  if (typeof totalAmount === 'number' && Number.isFinite(totalAmount) && totalAmount > 0 && Math.abs(totalAmount - expectedTotal) >= 0.5) {
+    newWarnings.push(`税込合計金額の読取値${yen(totalAmount)}が、税区分に基づく明細合計の計算結果（${yen(expectedTotal)}）と一致しません。原本を確認してください。`)
+  }
+}
+
 const prompt = `
 この画像は日本の仕切書です。画像に書かれている情報だけを読み取り、指定されたJSON形式で返してください。
 
@@ -405,7 +455,7 @@ const prompt = `
 - unit_price: 「単価」見出し直下の同じ行の数値を返す。見えなければ0。
 - amount: 右端「金額」見出し直下の同じ行に記入された金額を返す。表下の合計や数量×単価から補った値は使わない。見えなければ0。
 
-明細ごとに数量×単価と金額を照合し、明細金額の合計、消費税額、税込合計金額の関係も確認する。不一致、読めない文字、確信の低い箇所は作り足さず、warningsへ日本語で記載する。
+明細ごとに数量×単価と金額を照合する。消費税額・税込合計金額は画像の記載値をそのまま返し、税額や合計の計算・不一致の判定はシステムで実施するためwarningsに記載しない。明細ごとの不一致、読めない文字、確信の低い箇所は作り足さず、warningsへ日本語で記載する。
 `
 
 export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
@@ -461,6 +511,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
         statement.warnings.push('消費税区分は拡大画像の専用判定を優先しました。丸印を確認してください。')
       }
     }
+    validateStatementTax(statement)
     return { statement, provider: 'gemini', model: models[0] }
 }
 

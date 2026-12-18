@@ -83,6 +83,29 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const engineExports = {}
     const transpile = source => ts.transpile(source, { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.CommonJS })
     vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').replace('import.meta.main', 'false')), { ...globals, exports: engineExports })
+    const taxExample = (tax_treatment, tax_amount, total_amount, warnings = []) => ({
+      tax_treatment, tax_rate: 8, tax_amount, total_amount,
+      lines: [{ product_name: '見本', amount: 51000 }], warnings,
+    })
+    const taxInclusive = taxExample('inclusive', 3778, 51000, [
+      '消費税額が明細金額(51000円)の8%計算結果(約4080円)と一致しません。記載値(3778円)を採用しました。品名の記載は画像に合わせました。',
+    ])
+    engineExports.validateStatementTax(taxInclusive)
+    assert.deepEqual(Array.from(taxInclusive.warnings), ['品名の記載は画像に合わせました。'])
+    assert.equal(taxInclusive.tax_amount, 3778)
+    for (const [treatment, tax, total, expectedWarnings] of [
+      ['inclusive', 3777, 51000, 0], ['inclusive', 3778, 51000, 0], ['inclusive', 4080, 51000, 1],
+      ['exclusive', 4080, 55080, 0], ['exclusive', 3778, 54778, 1], ['exclusive', 4080, 51000, 1],
+      ['', 3778, 51000, 0],
+    ]) {
+      const statement = taxExample(treatment, tax, total)
+      engineExports.validateStatementTax(statement)
+      assert.equal(statement.warnings.length, expectedWarnings)
+    }
+    const exemption = taxExample('inclusive', 100, 50970)
+    exemption.lines.push({ product_name: '免税', amount: 30 })
+    engineExports.validateStatementTax(exemption)
+    assert.equal(exemption.warnings.length, 0)
     const queueExports = {}
     vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/purchase-statement-queue/index.ts', 'utf8')), { ...globals, exports: queueExports, require: () => engineExports })
     const invoke = (body, actor = 'reader', workerSecret = '') => handler(new Request('https://edge.test', { method: 'POST',
