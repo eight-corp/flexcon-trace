@@ -10,6 +10,16 @@ type Mode = 'reader' | 'list' | 'master'
 type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
 type SourceType = 'camera' | 'manual'
 type TaxTreatment = '' | 'exclusive' | 'inclusive'
+type StatementFilters = {
+  from: string
+  to: string
+  recipient: string
+  issuer: string
+  documentNumber: string
+  content: string
+  status: 'all' | 'pending'
+}
+const emptyStatementFilters: StatementFilters = { from: '', to: '', recipient: '', issuer: '', documentNumber: '', content: '', status: 'all' }
 type HeaderForm = {
   statementDate: string
   documentNumber: string
@@ -318,7 +328,9 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [editor, setEditor] = useState<Editor | null>(null)
   const [selectedStatement, setSelectedStatement] = useState<StoredStatement | null>(null)
   const [duplicateStatement, setDuplicateStatement] = useState<DuplicateStatement | null>(null)
-  const [search, setSearch] = useState('')
+  const [filterDraft, setFilterDraft] = useState<StatementFilters>(emptyStatementFilters)
+  const [filters, setFilters] = useState<StatementFilters>(emptyStatementFilters)
+  const [filterError, setFilterError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadingStatements, setLoadingStatements] = useState(mode === 'list')
   const [captureRetry, setCaptureRetry] = useState<Editor | null>(null)
@@ -452,11 +464,29 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   }, [loadMasters, loadStatements, mode])
 
   const suggestions = (type: MasterType) => masters.filter((item) => item.value_type === type && item.active).map((item) => item.name)
+  const filterRecipients = useMemo(() => [...new Set([
+    ...statements.map(statement => statement.recipient),
+    ...masters.filter(item => item.value_type === 'recipient' && item.active).map(item => item.name),
+    filterDraft.recipient,
+  ].map(name => name?.trim()).filter(Boolean))].sort((left, right) => left.localeCompare(right, 'ja')), [statements, masters, filterDraft.recipient])
+
   const displayedStatements = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    const filtered = term
-      ? statements.filter((statement) => [statement.pending ? '確認待ち' : '確認済み', statement.statement_date, statement.document_number, statement.recipient, statement.issuer, statement.invoice_number, ...statement.items.flatMap((item) => [item.origin, item.product_name])].some((value) => String(value ?? '').toLowerCase().includes(term)))
-      : statements
+    const normalize = (value: string | null | undefined) => (value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+    const recipient = normalize(filters.recipient)
+    const issuer = normalize(filters.issuer)
+    const documentNumber = normalize(filters.documentNumber)
+    const content = normalize(filters.content)
+    const filtered = statements.filter(statement => {
+      if (filters.status === 'pending' && !statement.pending) return false
+      if ((filters.from || filters.to) && !statement.statement_date) return false
+      if (filters.from && statement.statement_date < filters.from) return false
+      if (filters.to && statement.statement_date > filters.to) return false
+      if (recipient && normalize(statement.recipient) !== recipient) return false
+      if (issuer && !normalize(statement.issuer).includes(issuer)) return false
+      if (documentNumber && normalize(statement.document_number) !== documentNumber) return false
+      if (content && !statement.items.some(item => normalize(`${item.origin ?? ''} ${item.product_name ?? ''}`).includes(content))) return false
+      return true
+    })
     return [...filtered].sort((left, right) => {
       const statusOrder = Number(Boolean(right.pending)) - Number(Boolean(left.pending))
       if (statusOrder) return statusOrder
@@ -465,7 +495,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         || (right.created_at ?? '').localeCompare(left.created_at ?? '')
         || right.document_number.localeCompare(left.document_number, 'ja', { numeric: true })
     })
-  }, [search, statements])
+  }, [filters, statements])
 
   const startManual = () => {
     setNotice(null)
@@ -1057,7 +1087,33 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     </section>}
     {mode === 'list' && <>
       {selectedStatement ? !editor && statementDetail : <>
-        <div className="search-row"><div className="search-input-wrap"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="状態・日付・仕切書№・担当者・仕入先・産地・品名を検索" /></div><button className="secondary-button" type="button" onClick={() => void loadStatements()} disabled={loadingStatements}><RefreshCw size={17} />{loadingStatements ? '読込中' : '再読込'}</button></div>
+        <form className="purchase-statement-filters" aria-label="仕切書の検索条件" onSubmit={(event) => {
+          event.preventDefault()
+          if (event.currentTarget.querySelector('[aria-invalid="true"]')) return
+          if (filterDraft.from && filterDraft.to && filterDraft.from > filterDraft.to) {
+            setFilterError('日付範囲の開始日が終了日より後になっています。')
+            return
+          }
+          setFilterError('')
+          setFilters({ ...filterDraft })
+          void loadStatements()
+        }}>
+          <div className="purchase-filter-date" role="group" aria-label="日付範囲">
+            <span className="purchase-filter-label">日付範囲</span>
+            <div className="purchase-filter-date-range">
+              <JapaneseDateInput aria-label="開始日" placeholder="指定なし" value={filterDraft.from} onChange={from => { setFilterDraft(current => ({ ...current, from })); setFilterError('') }} />
+              <span aria-hidden="true">～</span>
+              <JapaneseDateInput aria-label="終了日" placeholder="指定なし" value={filterDraft.to} onChange={to => { setFilterDraft(current => ({ ...current, to })); setFilterError('') }} />
+            </div>
+          </div>
+          <label className="purchase-filter-recipient">担当者<select aria-label="担当者" value={filterDraft.recipient} onChange={event => setFilterDraft(current => ({ ...current, recipient: event.target.value }))}><option value="">すべて</option>{filterRecipients.map(name => <option key={name} value={name}>{name}</option>)}</select></label>
+          <label className="purchase-filter-issuer">仕入先<input aria-label="仕入先" value={filterDraft.issuer} placeholder="部分一致" onChange={event => setFilterDraft(current => ({ ...current, issuer: event.target.value }))} /></label>
+          <label className="purchase-filter-number">仕切書No<input aria-label="仕切書No" value={filterDraft.documentNumber} inputMode="numeric" placeholder="5桁の整数" onChange={event => setFilterDraft(current => ({ ...current, documentNumber: event.target.value }))} /></label>
+          <label className="purchase-filter-content">産地・品名<input aria-label="産地・品名" value={filterDraft.content} placeholder="部分一致" onChange={event => setFilterDraft(current => ({ ...current, content: event.target.value }))} /></label>
+          <label className="purchase-filter-status">状態<select aria-label="状態" value={filterDraft.status} onChange={event => setFilterDraft(current => ({ ...current, status: event.target.value as StatementFilters['status'] }))}><option value="all">すべて</option><option value="pending">確認待ち</option></select></label>
+          <div className="purchase-filter-actions"><button className="primary-button" type="submit" disabled={loadingStatements}><Search size={18} />{loadingStatements ? '読込中' : '検索'}</button></div>
+          {filterError && <p className="notice error purchase-filter-error" role="alert">{filterError}</p>}
+        </form>
         <div className="purchase-statement-list-count">{loadingStatements ? '一覧を読み込んでいます' : `${displayedStatements.length}仕切書・${displayedStatements.reduce((sum, statement) => sum + statement.items.length, 0)}明細`}</div>
         <div className="purchase-statement-overview-wrap"><table className="purchase-statement-overview"><thead><tr><th>状態</th><th>仕切書№</th><th>内容</th><th>数量</th><th>単価</th><th>日付</th><th>担当者</th><th>金額（税込）</th><th>仕入先</th><th>読取者</th><th>読取日時</th><th>画像</th></tr></thead>
           {displayedStatements.map((statement, statementIndex) => {
@@ -1069,7 +1125,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
             </tr>)}</tbody>
           })}
         </table></div>
-        {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{search.trim() ? '条件に一致する仕切書はありません' : '登録された仕切書はありません'}</div>}
+        {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{Object.values(filters).some(value => value !== '' && value !== 'all') ? '条件に一致する仕切書はありません' : '登録された仕切書はありません'}</div>}
       </>}
       {editor && <div className="modal-backdrop purchase-statement-edit-backdrop" role="presentation"><section className={`registration-modal purchase-statement-edit-modal${dockedImageOpen ? ' purchase-statement-edit-split' : ''}`} role="dialog" aria-modal="true" aria-label={editor.pending ? '仕切書を確認' : '仕切書を編集'}>{editorForm}
         {floatingImage && (viewingImageUrl || dockedImageOpen) && <PurchaseStatementFloatingImage url={viewingImageUrl} docked={dockedImageOpen} failed={imageDisplayFailed} onError={() => setImageDisplayFailed(true)} onClose={closeImage} />}

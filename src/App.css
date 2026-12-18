@@ -308,6 +308,31 @@
 .purchase-statement-table-wrap td:first-child { width: 44px; text-align: center; }
 .purchase-statement-table-wrap td:last-child { width: 48px; text-align: center; }
 .purchase-statement-list-count { color: var(--muted); font-size: 13px; font-weight: 700; text-align: right; }
+.purchase-statement-filters { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px 16px; align-items: end; margin-bottom: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.purchase-statement-filters label, .purchase-filter-date { display: grid; gap: 5px; min-width: 0; margin: 0; }
+.purchase-statement-filters input:not([type="date"]), .purchase-statement-filters select { width: 100%; min-width: 0; margin: 0; }
+.purchase-filter-label { font-size: inherit; font-weight: 700; }
+.purchase-filter-date { grid-column: span 5; }
+.purchase-filter-date-range { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; }
+.purchase-filter-recipient, .purchase-filter-number, .purchase-filter-status { grid-column: span 2; }
+.purchase-filter-issuer { grid-column: span 3; }
+.purchase-filter-content { grid-column: span 6; }
+.purchase-filter-actions { grid-column: span 4; display: flex; justify-content: flex-end; }
+.purchase-filter-actions button { min-width: 110px; }
+.purchase-filter-error { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 960px) {
+  .purchase-statement-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'date date' 'recipient issuer' 'number status' 'content content' 'actions actions'; gap: 9px; padding: 10px; }
+  .purchase-filter-date { grid-area: date; }
+  .purchase-filter-recipient { grid-area: recipient; }
+  .purchase-filter-issuer { grid-area: issuer; }
+  .purchase-filter-number { grid-area: number; }
+  .purchase-filter-status { grid-area: status; }
+  .purchase-filter-content { grid-area: content; }
+  .purchase-filter-actions { grid-area: actions; }
+}
+@media (max-width: 360px) {
+  .purchase-filter-date-range { grid-template-columns: minmax(0, 1fr); text-align: center; }
+}
 .purchase-queue-section { margin-block: 20px; min-width: 0; }
 .purchase-queue-section h2 { font-size: 18px; margin: 0; }
 .purchase-queue-counts { margin-block: 8px; font-size: 14px; color: var(--muted); }
