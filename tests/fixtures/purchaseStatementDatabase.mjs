@@ -53,3 +53,18 @@ export const statementWarehouseName = '確認用倉庫'
 export async function seedStatementWarehouse(db) {
   await db.query("insert into public.flexcon_purchase_statement_master_values(id,value_type,name) values ($1,'storage_location',$2)", [statementWarehouseId, statementWarehouseName])
 }
+
+export async function applyCurrentPurchaseStatementReviewMigrations(db) {
+  await db.exec(`create schema business_private;
+    create table business_private.users(worker_id text primary key, enabled boolean not null default true, modern_only boolean not null default false);
+    insert into business_private.users(worker_id) select worker_id from public.workers;
+    create schema flexcon_undo_private;
+    create table flexcon_undo_private.rpcs(function_name text, argument_types text, implementation_name text, app_id text, primary key(function_name, argument_types));
+    create function flexcon_undo_private.prepare(text,text,text) returns boolean language sql as $$ select false $$;
+    create function flexcon_undo_private.finish() returns void language sql as $$ select null::void $$;`)
+  await db.exec(fs.readFileSync('supabase/migrations/202612150002_purchase_statement_pending_edit.sql', 'utf8'))
+  await db.exec(fs.readFileSync('supabase/migrations/202609190004_purchase_statement_inventory_masters.sql', 'utf8'))
+  await db.exec('alter function public.flexcon_list_purchase_statements(text) rename to flexcon_list_purchase_statements_internal')
+  await db.exec(fs.readFileSync('supabase/migrations/202612150003_purchase_statement_confirmation_warehouse.sql', 'utf8'))
+  await db.exec(fs.readFileSync('supabase/migrations/20261218043440_purchase_statement_ignore_packaging.sql', 'utf8'))
+}

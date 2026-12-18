@@ -27,7 +27,6 @@ type ItemForm = {
   cropYear: string
   origin: string
   productName: string
-  packageType: string
   quantity: string
   unit: string
   unitPrice: string
@@ -40,7 +39,6 @@ type StoredItem = {
   crop_year: number | null
   origin: string
   product_name: string
-  package_type: string
   quantity: number | null
   unit: string
   unit_price: number | null
@@ -151,7 +149,7 @@ function emptyHeader(): HeaderForm {
 }
 
 function emptyItem(): ItemForm {
-  return { cropYear: '', origin: '', productName: '', packageType: '', quantity: '', unit: '', unitPrice: '', amount: '' }
+  return { cropYear: '', origin: '', productName: '', quantity: '', unit: '', unitPrice: '', amount: '' }
 }
 
 function groupedNumber(value: string | number) {
@@ -199,7 +197,7 @@ function statementPayload(editor: Editor) {
     },
     items: editor.items.map((item) => ({
       crop_year: item.cropYear.trim() || null, origin: item.origin.trim(), product_name: item.productName.trim(),
-      package_type: item.packageType.trim(), quantity: nullableNumber(item.quantity), unit: item.unit.trim(),
+      quantity: nullableNumber(item.quantity), unit: item.unit.trim(),
       unit_price: nullableNumber(item.unitPrice), amount: nullableNumber(item.amount),
     })),
   }
@@ -444,7 +442,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const displayedStatements = useMemo(() => {
     const term = search.trim().toLowerCase()
     const filtered = term
-      ? statements.filter((statement) => [statement.statement_date, statement.document_number, statement.recipient, statement.issuer, statement.invoice_number, ...statement.items.flatMap((item) => [item.origin, item.product_name, item.package_type])].some((value) => String(value ?? '').toLowerCase().includes(term)))
+      ? statements.filter((statement) => [statement.statement_date, statement.document_number, statement.recipient, statement.issuer, statement.invoice_number, ...statement.items.flatMap((item) => [item.origin, item.product_name])].some((value) => String(value ?? '').toLowerCase().includes(term)))
       : statements
     return [...filtered].sort((left, right) => mode === 'pending'
       ? right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id)
@@ -608,7 +606,6 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         cropYear: item.crop_year == null ? '' : String(item.crop_year),
         origin: item.origin ?? '',
         productName: item.product_name,
-        packageType: item.package_type,
         quantity: item.quantity == null ? '' : String(item.quantity),
         unit: item.unit,
         unitPrice: item.unit_price == null ? '' : String(item.unit_price),
@@ -978,12 +975,11 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       <label>登録番号（インボイス番号）<input value={editor.header.invoiceNumber} onChange={(event) => updateHeader('invoiceNumber', event.target.value)} /></label>
     </div></section>
     <section className="purchase-statement-details"><div className="purchase-statement-section-heading"><h3>明細情報</h3><button className="secondary-button" type="button" onClick={addItem} disabled={busy}><Plus size={17} />明細を追加</button></div>
-      <div className="purchase-statement-table-wrap"><table><thead><tr><th>行</th><th>産年</th><th>産地</th><th>品名</th><th>荷姿</th><th>数量</th><th>単位</th><th>単価</th><th>金額</th><th></th></tr></thead><tbody>{editor.items.map((item, index) => <tr key={index}>
+      <div className="purchase-statement-table-wrap"><table><thead><tr><th>行</th><th>産年</th><th>産地</th><th>品名</th><th>数量</th><th>単位</th><th>単価</th><th>金額</th><th></th></tr></thead><tbody>{editor.items.map((item, index) => <tr key={index}>
         <td data-label="行">{index + 1}</td>
         <td data-label="産年"><JapaneseCropYearInput value={item.cropYear} onChange={(value) => updateItem(index, 'cropYear', value)} /></td>
         <td data-label="産地"><input list="statement-origin-list" value={item.origin} onChange={(event) => updateItem(index, 'origin', event.target.value)} /></td>
         <td data-label="品名"><input list="statement-product-list" value={item.productName} onChange={(event) => updateItem(index, 'productName', event.target.value)} required /></td>
-        <td data-label="荷姿"><input value={item.packageType} onChange={(event) => updateItem(index, 'packageType', event.target.value)} /></td>
         <td data-label="数量"><input type="number" min="0.001" step="0.001" inputMode="decimal" value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} required={item.productName.trim() !== '免税'} /></td>
         <td data-label="単位"><input value={item.unit} onChange={(event) => updateItem(index, 'unit', event.target.value)} /></td>
         <td data-label="単価"><MoneyInput value={item.unitPrice} onChange={(value) => updateItem(index, 'unitPrice', value)} /></td>
@@ -1010,7 +1006,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     {selectedStatement.pending && <p className="purchase-statement-reader-info">読取者：{selectedStatement.created_by_worker_name}　読取日時：{new Date(selectedStatement.created_at).toLocaleString('ja-JP')}</p>}
     <div className="purchase-statement-detail-heading"><button className="secondary-button" type="button" onClick={() => { closeImage(false); setSelectedStatement(null) }}><ArrowLeft size={18} />一覧に戻る</button><div><h2>仕切書№ {selectedStatement.document_number}</h2><p>{renderStatementDate(selectedStatement)}　{selectedStatement.issuer || '仕入先未入力'}</p></div>{selectedStatement.pending && selectedStatement.image_path && statementImageButton(selectedStatement)}</div>
     <dl className="purchase-statement-detail-summary"><div><dt>日付</dt><dd>{renderStatementDate(selectedStatement)}</dd></div><div><dt>担当者</dt><dd>{selectedStatement.recipient || '―'}</dd></div><div><dt>仕入先</dt><dd>{selectedStatement.issuer || '―'}</dd></div><div><dt>保管先倉庫</dt><dd>{selectedStatement.storage_location_name || masters.find((location) => location.id === selectedStatement.storage_location_id)?.name || '―'}</dd></div><div><dt>支払方法</dt><dd>{paymentMethodLabel(selectedStatement.payment_method)}</dd></div><div><dt>消費税区分</dt><dd>{taxTreatmentLabel(selectedStatement.tax_treatment)}</dd></div><div><dt>税率</dt><dd>{selectedStatement.tax_rate == null ? '―' : `${selectedStatement.tax_rate}%`}</dd></div><div><dt>消費税額</dt><dd>{formatMoney(selectedStatement.tax_amount) || '―'}</dd></div><div><dt>金額（税込）</dt><dd>{formatMoney(selectedStatement.total_amount) || '―'}</dd></div><div><dt>登録番号</dt><dd>{selectedStatement.invoice_number || '―'}</dd></div></dl>
-    <div className="purchase-statement-table-wrap"><table><thead><tr><th>産年</th><th>産地</th><th>品名</th><th>荷姿</th><th>数量</th><th>単価</th><th>金額</th></tr></thead><tbody>{selectedStatement.items.map((item) => <tr key={item.id}><td>{formatJapaneseCropYear(item.crop_year)}</td><td>{item.origin}</td><td>{item.product_name}</td><td>{item.package_type}</td><td>{item.quantity == null ? '' : Number(item.quantity).toLocaleString('ja-JP')}{item.unit}</td><td>{formatMoney(item.unit_price)}</td><td>{formatMoney(item.amount)}</td></tr>)}</tbody></table></div>
+    <div className="purchase-statement-table-wrap"><table><thead><tr><th>産年</th><th>産地</th><th>品名</th><th>数量</th><th>単価</th><th>金額</th></tr></thead><tbody>{selectedStatement.items.map((item) => <tr key={item.id}><td>{formatJapaneseCropYear(item.crop_year)}</td><td>{item.origin}</td><td>{item.product_name}</td><td>{item.quantity == null ? '' : Number(item.quantity).toLocaleString('ja-JP')}{item.unit}</td><td>{formatMoney(item.unit_price)}</td><td>{formatMoney(item.amount)}</td></tr>)}</tbody></table></div>
     <div className="purchase-statement-detail-actions">{!selectedStatement.pending && selectedStatement.image_path && statementImageButton(selectedStatement, '元画像を表示')}{canOperate && <button className="secondary-button" type="button" onClick={() => selectedStatement.pending ? openPendingStatement(selectedStatement) : editStatement(selectedStatement)} disabled={busy}><Pencil size={17} />{selectedStatement.pending ? '確認・修正' : '編集'}</button>}{canDeleteStatement(selectedStatement) && <button className="danger-button" type="button" onClick={() => void deleteStatement(selectedStatement)} disabled={busy}><Trash2 size={17} />削除</button>}</div>
   </section>
 

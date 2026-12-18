@@ -3,19 +3,25 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
-import { purchaseStatementDatabase, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
+import { purchaseStatementDatabase, applyCurrentPurchaseStatementReviewMigrations, seedStatementWarehouse, statementWarehouseId, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
 
 test('queue edge saves images before AI, authenticates every action, retries uploads and preserves OCR rules', async () => {
-  const { db, rpc } = await purchaseStatementDatabase()
+  const { db, rpc, legacyId } = await purchaseStatementDatabase()
   try {
     await db.exec(fs.readFileSync('supabase/migrations/202611140001_purchase_statement_queue.sql', 'utf8'))
     await db.exec(fs.readFileSync('supabase/migrations/202611200003_purchase_statement_reader_name.sql', 'utf8'))
     await db.exec(`create function public.business_login_users(text) returns jsonb language sql as $$
       select coalesce(jsonb_agg(jsonb_build_object('workerName', worker_name)), '[]'::jsonb)
-      from public.workers where active and $1 = 'purchase_statements'
+      from public.workers where active and worker_id='reader' and $1 = 'purchase_statements'
     $$`)
     await db.exec("update public.workers set worker_name = 'Reviewer Example' where worker_id = 'reviewer'")
     await db.exec(fs.readFileSync('supabase/migrations/202612150001_purchase_statement_document_recipient.sql', 'utf8'))
+    await applyCurrentPurchaseStatementReviewMigrations(db)
+    await seedStatementWarehouse(db)
+    const legacy = (await rpc('viewer', 'flexcon_list_purchase_statements', { p_worker_id: 'viewer' })).find(row => row.id === legacyId)
+    assert.equal(Object.hasOwn(legacy.items[0], 'package_type'), false)
+    assert.equal((await db.query('select package_type from public.flexcon_purchase_statement_items where statement_id=$1', [legacyId])).rows[0].package_type, 'フレコン')
+    await db.exec("update business_private.users set modern_only=true where worker_id='reviewer'")
     const secret = (await db.query('select secret from flexcon_queue_private.settings')).rows[0].secret
     const objects = new Map(), tasks = [], calls = [], logs = []
     let handler, failPayload = true, providerFailure, failSave = false
@@ -118,7 +124,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     assert.equal(draft.items[1].unit, 'kg')
     assert.equal(draft.items[2].amount, -30)
     assert.equal(draft.items[2].crop_year, '2026')
-    assert.ok(draft.items.every(item => !item.package_type))
+    assert.ok(draft.items.every(item => !Object.hasOwn(item, 'package_type')))
     assert.ok(draft.warnings.includes('確認事項'))
     const providerCalls = calls.filter(call => call.url.hostname === 'generativelanguage.googleapis.com')
     const statementRequest = providerCalls.find(call => call.body.generationConfig.responseSchema.properties.lines).body
@@ -177,12 +183,15 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     await failsWith(/確認待ちに保存できません/)
     assert.equal((await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' })).length, 1)
     failSave = false
-    await db.exec("insert into public.workers(worker_id, worker_name) values ('duplicate-reviewer', 'Reviewer Another'), ('sample', '見本太郎')")
+    await db.exec(`insert into public.workers(worker_id, worker_name) values ('duplicate-reviewer', 'Reviewer Another'), ('sample', '見本太郎'), ('kubo', '久保英雄'), ('kubota', '久保田智博'), ('disabled', '久保田一郎');
+      insert into business_private.users(worker_id,enabled) values ('duplicate-reviewer',true),('sample',true),('kubo',true),('kubota',true),('disabled',false);`)
     for (const [surname, expectedRecipient, wrongIssuer] of [
-      ['', 'Reader', '見本宛先 株式会社'],
-      ['未登録', 'Reader', 'T1234567890123'],
-      ['Reviewer', 'Reader', 'Reviewer'],
+      ['', '', '見本宛先 株式会社'],
+      ['未登録', '未登録', 'T1234567890123'],
+      ['Reviewer', 'Reviewer', 'Reviewer'],
       ['見本', '見本太郎', '１８１４０'],
+      ['久保田', '久保田智博', '１８１４０'],
+      ['久保', '久保', '１８１４０'],
     ]) {
       documentRecipient = surname
       documentIssuer = wrongIssuer
@@ -195,6 +204,23 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       assert.equal(fallback.created_by_worker_id, 'reader')
       assert.equal(fallback.issuer, '')
       assert.ok(fallback.warnings.some(warning => warning.includes('No.と登録番号の間')))
+      assert.equal(fallback.warnings.some(warning => warning.includes('担当者をユーザー管理で特定できません')), ['', '未登録', 'Reviewer', '久保'].includes(surname))
     }
+
+    const manualId = crypto.randomUUID()
+    const manualHeader = { ...validHeader('OLD-CLIENT'), storage_location_id: statementWarehouseId }
+    const oldClientSubmission = { p_worker_id: 'reader', p_draft_id: manualId, p_source_type: 'manual', p_header: manualHeader, p_items: validItems(), p_warnings: [] }
+    assert.equal(await rpc('reader', 'flexcon_submit_purchase_statement', oldClientSubmission), manualId)
+    assert.equal(await rpc('reader', 'flexcon_submit_purchase_statement', oldClientSubmission), manualId)
+    const oldClientDraft = (await db.query('select items,updated_at::text from public.flexcon_purchase_statement_drafts where id=$1', [manualId])).rows[0]
+    assert.equal(Object.hasOwn(oldClientDraft.items[0], 'package_type'), false)
+    const correctedItems = validItems().map(item => ({ ...item, product_name: '修正品名' }))
+    await rpc('reader', 'flexcon_save_pending_purchase_statement', { p_worker_id: 'reader', p_draft_id: manualId, p_expected_updated_at: oldClientDraft.updated_at, p_header: manualHeader, p_items: correctedItems })
+    const updatedDraft = (await db.query('select items,updated_at::text from public.flexcon_purchase_statement_drafts where id=$1', [manualId])).rows[0]
+    assert.equal(Object.hasOwn(updatedDraft.items[0], 'package_type'), false)
+    const confirmation = { p_worker_id: 'reviewer', p_draft_id: manualId, p_header: manualHeader, p_items: correctedItems, p_replace_statement_id: null, p_expected_updated_at: updatedDraft.updated_at }
+    const statementId = await rpc('reviewer', 'flexcon_confirm_purchase_statement', confirmation)
+    assert.equal(await rpc('reviewer', 'flexcon_confirm_purchase_statement', confirmation), statementId)
+    assert.equal((await db.query('select package_type from public.flexcon_purchase_statement_items where statement_id=$1', [statementId])).rows[0].package_type, '')
   } finally { await db.close() }
 })

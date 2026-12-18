@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { purchaseStatementDatabase, seedStatementWarehouse, statementWarehouseId, statementWarehouseName, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
+import { purchaseStatementDatabase, applyCurrentPurchaseStatementReviewMigrations, seedStatementWarehouse, statementWarehouseId, statementWarehouseName, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
 
 const root = path.resolve('dist')
 
@@ -55,14 +55,7 @@ try {
     const { db, rpc } = await purchaseStatementDatabase()
     await db.exec(fs.readFileSync('supabase/migrations/202611140001_purchase_statement_queue.sql', 'utf8'))
     await db.exec(fs.readFileSync('supabase/migrations/202611200003_purchase_statement_reader_name.sql', 'utf8'))
-    await db.exec(`create schema flexcon_undo_private;
-      create table flexcon_undo_private.rpcs(function_name text, argument_types text, implementation_name text, app_id text, primary key(function_name, argument_types));
-      create function flexcon_undo_private.prepare(text,text,text) returns boolean language sql as $$ select false $$;
-      create function flexcon_undo_private.finish() returns void language sql as $$ select null::void $$;`)
-    await db.exec(fs.readFileSync('supabase/migrations/202612150002_purchase_statement_pending_edit.sql', 'utf8'))
-    await db.exec(fs.readFileSync('supabase/migrations/202609190004_purchase_statement_inventory_masters.sql', 'utf8'))
-    await db.exec('alter function public.flexcon_list_purchase_statements(text) rename to flexcon_list_purchase_statements_internal')
-    await db.exec(fs.readFileSync('supabase/migrations/202612150003_purchase_statement_confirmation_warehouse.sql', 'utf8'))
+    await applyCurrentPurchaseStatementReviewMigrations(db)
     await seedStatementWarehouse(db)
     const queueSecret = (await db.query('select secret from flexcon_queue_private.settings')).rows[0].secret
     const contexts = []
@@ -85,7 +78,7 @@ try {
         const number = jobNumbers.get(job.id)
         const date = { 100: '2024-10-07', 101: '2025-10-07', 102: '2027-10-07' }[number]
         await rpc('reader', 'flexcon_purchase_queue_complete', { p_job_id: job.id, p_lease_token: job.leaseToken,
-          p_header: { ...validHeader(number), statement_date: date }, p_items: validItems(), p_warnings: ['元画像で数量を確認してください'] })
+          p_header: { ...validHeader(number), statement_date: date, document_recipient: 'Reader' }, p_items: validItems(), p_warnings: ['元画像で数量を確認してください'] })
       }
     }
     const createPage = async actor => {
@@ -263,6 +256,7 @@ try {
       await reader.getByRole('status').filter({ hasText: '読取者本人は確認できません' }).waitFor()
       assert.equal(await reader.getByRole('button', { name: '確認して確定', exact: true }).count(), 0)
       const readerEditor = reader.getByRole('dialog', { name: '仕切書を確認', exact: true })
+      assert.equal(await readerEditor.getByText('荷姿', { exact: true }).count(), 0)
       const detailImage = readerEditor.getByRole('button', { name: '画像を表示', exact: true })
       if (width === 390) {
         assert.equal(imageRequests, 0)
@@ -301,6 +295,7 @@ try {
       await dialog.waitFor()
       await dialog.locator('.purchase-statement-date-warning input[type=text]').waitFor()
       assert.equal(await dialog.getByLabel('担当者', { exact: true }).inputValue(), 'Reader')
+      assert.equal(await dialog.getByText('荷姿', { exact: true }).count(), 0)
       assert.equal(await dialog.getByLabel('仕入先', { exact: true }).inputValue(), '撮影者が修正した仕入先')
       assert.equal(await dialog.getByRole('button', { name: '削除', exact: true }).count(), 0)
       assert.equal(await dialog.getByText('元画像で数量を確認してください', { exact: true }).count(), 1)
@@ -418,6 +413,7 @@ try {
       assert.equal(result.confirmed_by_worker_id, 'reviewer')
       assert.equal(Number(result.total_amount), 2200)
       assert.equal(result.storage_location_name, statementWarehouseName)
+      assert.equal((await db.query('select package_type from public.flexcon_purchase_statement_items where statement_id=$1', [result.id])).rows[0].package_type, '')
       await reviewer.getByRole('button', { name: '仕切書一覧', exact: true }).click()
       await reviewer.getByRole('button', { name: '100', exact: true }).waitFor()
       assert.equal(await reviewer.getByRole('button', { name: '101', exact: true }).count(), 0)
