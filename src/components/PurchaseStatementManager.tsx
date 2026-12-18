@@ -228,25 +228,52 @@ function taxTreatmentLabel(value: TaxTreatment) {
   return value === 'exclusive' ? '税抜' : value === 'inclusive' ? '税込' : '―'
 }
 
+function roundedMoney(value: number) {
+  const absolute = Math.abs(value)
+  return Math.sign(value) * Math.round((absolute + absolute * Number.EPSILON) * 100) / 100
+}
+
+function calculatedItemAmount(item: ItemForm) {
+  if (item.productName.trim() === '免税') return null
+  const quantity = nullableNumber(item.quantity)
+  const unitPrice = nullableNumber(item.unitPrice)
+  if (quantity == null || unitPrice == null || quantity <= 0 || unitPrice < 0 || !Number.isFinite(quantity * unitPrice)) return null
+  return roundedMoney(quantity * unitPrice)
+}
+
 function calculatedTotal(items: ItemForm[], taxAmount: string, taxTreatment: TaxTreatment) {
-  const detailTotal = items.reduce((sum, item) => sum + (nullableNumber(item.amount) ?? 0), 0)
-  return detailTotal + (taxTreatment === 'inclusive' ? 0 : (nullableNumber(taxAmount) ?? 0))
+  const detailTotal = items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+  return roundedMoney(detailTotal + (taxTreatment === 'inclusive' ? 0 : (Number(taxAmount) || 0)))
 }
 
 function itemAmountMismatch(item: ItemForm) {
-  const quantity = nullableNumber(item.quantity)
-  const unitPrice = nullableNumber(item.unitPrice)
+  const expected = calculatedItemAmount(item)
   const amount = nullableNumber(item.amount)
-  return quantity != null && unitPrice != null && amount != null && Math.abs(quantity * unitPrice - amount) >= 0.5
+  return expected != null && (amount == null || !Number.isFinite(amount) || roundedMoney(amount) !== expected)
 }
 
 function importedTotalMismatch(editor: Editor) {
-  if (editor.sourceType !== 'camera') return false
+  if (editor.sourceType !== 'camera' || !editor.header.taxTreatment) return false
+  if (editor.items.some((item) => item.amount.trim() === '' || !Number.isFinite(Number(item.amount)))) return false
   const total = nullableNumber(editor.header.totalAmount)
-  const tax = editor.header.taxTreatment === 'inclusive' ? 0 : (nullableNumber(editor.header.taxAmount) ?? 0)
-  if (total == null || editor.items.some((item) => nullableNumber(item.amount) == null)) return false
-  const expected = editor.items.reduce((sum, item) => sum + Number(item.amount), 0) + tax
-  return Math.abs(total - expected) >= 0.5
+  const expected = calculatedTotal(editor.items, editor.header.taxAmount, editor.header.taxTreatment)
+  return total == null || !Number.isFinite(total) || roundedMoney(total) !== expected
+}
+
+function statementCalculationError(editor: Editor) {
+  const mismatchIndex = editor.items.findIndex(itemAmountMismatch)
+  if (mismatchIndex >= 0) {
+    const amount = calculatedItemAmount(editor.items[mismatchIndex])
+    return `${mismatchIndex + 1}行目の金額が数量×単価（${groupedNumber(amount ?? '')}円）と一致しません。`
+  }
+  if (importedTotalMismatch(editor)) {
+    return `税込合計金額が明細と消費税区分に基づく計算結果（${groupedNumber(calculatedTotal(editor.items, editor.header.taxAmount, editor.header.taxTreatment))}円）と一致しません。`
+  }
+  return ''
+}
+
+function withCalculatedTotal(editor: Editor): Editor {
+  return { ...editor, header: { ...editor.header, totalAmount: String(calculatedTotal(editor.items, editor.header.taxAmount, editor.header.taxTreatment)) } }
 }
 
 async function canvasJpegBase64(canvas: HTMLCanvasElement, quality: number, maximumBase64Length: number) {
@@ -693,10 +720,25 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     })
   }
 
-  const updateHeader = (key: keyof HeaderForm, value: string) => setEditor((current) => current ? { ...current, header: { ...current.header, [key]: value } } : current)
-  const updateItem = (index: number, key: keyof ItemForm, value: string) => setEditor((current) => current ? { ...current, items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [key]: value } : item) } : current)
+  const updateHeader = (key: keyof HeaderForm, value: string) => setEditor((current) => {
+    if (!current) return current
+    const updated = { ...current, header: { ...current.header, [key]: value } }
+    return key === 'taxAmount' || key === 'taxTreatment' ? withCalculatedTotal(updated) : updated
+  })
+  const updateItem = (index: number, key: keyof ItemForm, value: string) => setEditor((current) => {
+    if (!current) return current
+    const previous = current.items[index]
+    const item = { ...previous, [key]: value }
+    const changedExemption = key === 'productName' && (previous.productName.trim() === '免税') !== (item.productName.trim() === '免税')
+    const operandsChanged = key === 'quantity' || key === 'unitPrice'
+    if (changedExemption || (operandsChanged && item.productName.trim() !== '免税')) {
+      item.amount = String(calculatedItemAmount(item) ?? '')
+    }
+    const updated = { ...current, items: current.items.map((entry, itemIndex) => itemIndex === index ? item : entry) }
+    return key === 'amount' || changedExemption || (operandsChanged && item.productName.trim() !== '免税') ? withCalculatedTotal(updated) : updated
+  })
   const addItem = () => setEditor((current) => current ? { ...current, items: [...current.items, { ...emptyItem(), cropYear: current.items.at(-1)?.cropYear ?? '' }] } : current)
-  const removeItem = (index: number) => setEditor((current) => current && current.items.length > 1 ? { ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) } : current)
+  const removeItem = (index: number) => setEditor((current) => current && current.items.length > 1 ? withCalculatedTotal({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }) : current)
 
   const canConfirmPending = canOperate && selectedStatement?.pending && selectedStatement.created_by_worker_id !== workerId
   const canDeleteStatement = (statement: StoredStatement) => isAdmin || Boolean(statement.pending && canOperate && statement.created_by_worker_id === workerId)
@@ -704,6 +746,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const savePendingChanges = async () => {
     if (!canOperate || !editor?.pending || !selectedStatement?.pending || busy) return
+    const calculationError = statementCalculationError(editor)
+    if (calculationError) return setNotice({ type: 'error', text: calculationError })
     setNotice(null)
     setBusy(true)
     const payload = statementPayload(editor)
@@ -763,6 +807,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const saveStatement = async () => {
     if (!editor || busy || (editor.pending && !canConfirmPending)) return
+    const calculationError = statementCalculationError(editor)
+    if (calculationError) return setNotice({ type: 'error', text: calculationError })
     if (mode === 'reader' && !editor.id) {
       setBusy(true)
       setCaptureRetry(editor)
@@ -1055,7 +1101,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         {storageLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
       </select></label>}
       <label>支払方法<select value={editor.header.paymentMethod} onChange={(event) => updateHeader('paymentMethod', event.target.value)}><option value=""></option><option value="cash">現金</option><option value="transfer">振込</option></select></label>
-      <label>消費税区分<select value={editor.header.taxTreatment} onChange={(event) => updateHeader('taxTreatment', event.target.value)} required><option value=""></option><option value="exclusive">税抜</option><option value="inclusive">税込</option></select></label>
+      <label>消費税区分<select aria-label="消費税区分" value={editor.header.taxTreatment} onChange={(event) => updateHeader('taxTreatment', event.target.value)} required><option value=""></option><option value="exclusive">税抜</option><option value="inclusive">税込</option></select></label>
       <label>税率（%）<input type="number" min="0" step="0.001" inputMode="decimal" value={editor.header.taxRate} onChange={(event) => updateHeader('taxRate', event.target.value)} /></label>
       <label>消費税額<MoneyInput value={editor.header.taxAmount} onChange={(value) => updateHeader('taxAmount', value)} /></label>
       <label className={importedTotalMismatch(editor) ? 'calculation-mismatch' : ''}>税込合計金額<MoneyInput value={editor.sourceType === 'manual' ? calculatedTotal(editor.items, editor.header.taxAmount, editor.header.taxTreatment) : editor.header.totalAmount} onChange={(value) => updateHeader('totalAmount', value)} readOnly={editor.sourceType === 'manual'} />{editor.sourceType === 'manual' && <small>{editor.header.taxTreatment === 'inclusive' ? '税込明細金額を合計' : '税抜明細金額＋消費税額を自動計算'}</small>}{importedTotalMismatch(editor) && <small>税区分に基づく明細金額の合計と一致しません</small>}</label>
@@ -1070,7 +1116,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         <td data-label="数量"><input type="number" min="0.001" step="0.001" inputMode="decimal" value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} required={item.productName.trim() !== '免税'} /></td>
         <td data-label="単位"><input value={item.unit} onChange={(event) => updateItem(index, 'unit', event.target.value)} /></td>
         <td data-label="単価"><MoneyInput value={item.unitPrice} onChange={(value) => updateItem(index, 'unitPrice', value)} /></td>
-        <td data-label="金額" className={editor.sourceType === 'camera' && itemAmountMismatch(item) ? 'calculation-mismatch' : ''}><MoneyInput value={item.amount} onChange={(value) => updateItem(index, 'amount', value)} required={item.productName.trim() === '免税'} />{item.productName.trim() === '免税' && <small>マイナス金額で入力</small>}{editor.sourceType === 'camera' && itemAmountMismatch(item) && <small>数量×単価と不一致</small>}</td>
+        <td data-label="金額" className={itemAmountMismatch(item) ? 'calculation-mismatch' : ''}><MoneyInput value={item.amount} onChange={(value) => updateItem(index, 'amount', value)} required={item.productName.trim() === '免税'} />{item.productName.trim() === '免税' && <small>マイナス金額で入力</small>}{itemAmountMismatch(item) && <small>数量×単価と不一致</small>}</td>
         <td><button className="icon-button delete-icon" type="button" title="明細を削除" aria-label={`${index + 1}行目を削除`} onClick={() => removeItem(index)} disabled={busy || editor.items.length === 1}><Trash2 size={17} /></button></td>
       </tr>)}</tbody></table></div>
     </section>
@@ -1162,8 +1208,9 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           {displayedStatements.map((statement, statementIndex) => {
             const visibleItems = statement.items.filter(isStatementOverviewItem)
             const rows: Array<StoredItem | null> = visibleItems.length > 0 ? visibleItems : [null]
-            return <tbody className={`${statementIndex % 2 === 0 ? 'statement-even' : 'statement-odd'} ${statement.pending ? 'purchase-statement-pending-rows' : ''}`} key={statement.id}>{rows.map((item, itemIndex) => <tr key={item?.id ?? statement.id} onClick={statement.pending ? () => openPendingStatement(statement) : undefined}>
-              {itemIndex === 0 && <><td className="purchase-statement-review-status" rowSpan={rows.length}>{statement.pending ? '確認待ち' : ''}</td><td rowSpan={rows.length}><button className="purchase-statement-number-link" type="button" onClick={(event) => { event.stopPropagation(); if (statement.pending) openPendingStatement(statement); else setSelectedStatement(statement) }}>{statement.document_number || '№未読取'}</button></td></>}
+            const open = () => statement.pending ? openPendingStatement(statement) : setSelectedStatement(statement)
+            return <tbody className={`${statementIndex % 2 === 0 ? 'statement-even' : 'statement-odd'} ${statement.pending ? 'purchase-statement-pending-rows' : ''}`} key={statement.id}>{rows.map((item, itemIndex) => <tr key={item?.id ?? statement.id} onClick={open}>
+              {itemIndex === 0 && <><td className="purchase-statement-review-status" rowSpan={rows.length}>{statement.pending ? '確認待ち' : ''}</td><td rowSpan={rows.length}><button className="purchase-statement-number-link" type="button" onClick={(event) => { event.stopPropagation(); open() }}>{statement.document_number || '№未読取'}</button></td></>}
               <td>{item ? [formatJapaneseCropYear(item.crop_year), item.origin, item.product_name].filter(Boolean).join(' ') : ''}</td><td className="number-cell">{item?.quantity == null ? '' : `${Number(item.quantity).toLocaleString('ja-JP')}${item.unit ? ` ${item.unit}` : ''}`}</td><td className="number-cell">{item?.unit_price == null ? '' : Number(item.unit_price).toLocaleString('ja-JP')}</td>
               {itemIndex === 0 && <><td rowSpan={rows.length}>{renderStatementDate(statement)}</td><td rowSpan={rows.length}>{statement.recipient || '―'}</td><td className="number-cell" rowSpan={rows.length}>{statement.total_amount == null ? '―' : Number(statement.total_amount).toLocaleString('ja-JP')}</td><td rowSpan={rows.length}>{statement.issuer || '―'}</td><td rowSpan={rows.length}>{statement.created_by_worker_name || '―'}</td><td rowSpan={rows.length}>{statement.created_at ? new Date(statement.created_at).toLocaleString('ja-JP') : '―'}</td><td rowSpan={rows.length}>{statement.source_type === 'manual' ? '手入力' : statement.image_path ? '保存済み' : statement.pending ? '保存未完了' : '―'}</td></>}
             </tr>)}</tbody>
