@@ -75,7 +75,7 @@ try {
           return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === el
         }), true, 'undo stays reachable above page dialogs')
       }
-      const tabs = scenario.statements ? ['仕切書読込', '確認待ち', '仕切書一覧']
+      const tabs = scenario.statements ? ['仕切書読込', '仕切書一覧']
         : ['入出庫管理', '検査記録', '出荷記録', '在庫', '委任状一覧', 'メモ書き', ...(scenario.actor === 'admin' ? ['マスタ'] : [])]
       for (const tab of tabs) {
         await navigation.getByRole('button', { name: tab, exact: true }).click()

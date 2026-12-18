@@ -329,6 +329,7 @@
 .purchase-statement-overview tbody.statement-even td { background: #eef0ef; }
 .purchase-statement-overview tbody.statement-odd td { background: #fff; }
 .purchase-statement-overview .number-cell { text-align: right; font-variant-numeric: tabular-nums; }
+.purchase-statement-overview .purchase-statement-review-status { color: #8a4b0a; font-weight: 700; text-align: center; }
 .purchase-statement-pending-rows tr { cursor: pointer; }
 .purchase-statement-pending-rows td { padding-block: 9px; }
 .purchase-statement-pending-rows tr:hover td { background: #e7f2eb; }

@@ -6,7 +6,7 @@ import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseCropYearInput, JapaneseDateInput } from './JapaneseDateInput'
 import { PurchaseStatementFloatingImage, PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
 
-type Mode = 'reader' | 'pending' | 'list' | 'master'
+type Mode = 'reader' | 'list' | 'master'
 type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
 type SourceType = 'camera' | 'manual'
 type TaxTreatment = '' | 'exclusive' | 'inclusive'
@@ -320,7 +320,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [duplicateStatement, setDuplicateStatement] = useState<DuplicateStatement | null>(null)
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
-  const [loadingStatements, setLoadingStatements] = useState(mode === 'list' || mode === 'pending')
+  const [loadingStatements, setLoadingStatements] = useState(mode === 'list')
   const [captureRetry, setCaptureRetry] = useState<Editor | null>(null)
   const [captureCount, setCaptureCount] = useState(0)
   const [captureJobs, setCaptureJobs] = useState<CaptureJob[]>([])
@@ -337,6 +337,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const imageTriggerRef = useRef<HTMLButtonElement | null>(null)
   const statementsRequest = useRef(0)
   const statementsManualLoading = useRef(false)
+  const confirmedStatements = useRef<StoredStatement[]>([])
+  const lastPendingIds = useRef<string | null>(null)
   const captureRequest = useRef(0)
 
   const closeImage = useCallback((restoreFocus = true) => {
@@ -356,25 +358,35 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     if (viewingImageUrl && !floatingImage && dialog && !dialog.open) dialog.showModal()
   }, [viewingImageUrl, floatingImage])
 
-  const loadStatements = useCallback(async (background = false) => {
+  const loadStatements = useCallback(async (background = false, refreshConfirmed = !background) => {
     if (background && statementsManualLoading.current) return
     const request = ++statementsRequest.current
     if (!background) {
       statementsManualLoading.current = true
       setLoadingStatements(true)
     }
-    const { data, error } = await supabase.rpc(mode === 'pending' ? 'flexcon_list_pending_purchase_statements' : 'flexcon_list_purchase_statements', { p_worker_id: workerId })
+    const pendingResult = await supabase.rpc('flexcon_list_pending_purchase_statements', { p_worker_id: workerId })
+    if (request !== statementsRequest.current) return
+    const pending = (pendingResult.data ?? []) as StoredStatement[]
+    const pendingIds = pending.map(statement => statement.id).sort().join(',')
+    // A changed pending set may mean another operator has just confirmed a statement.
+    // Refresh the confirmed list in the same update, but avoid retrieving all history every five seconds.
+    const confirmedResult = !pendingResult.error && (refreshConfirmed || pendingIds !== lastPendingIds.current)
+      ? await supabase.rpc('flexcon_list_purchase_statements', { p_worker_id: workerId }) : null
     if (request !== statementsRequest.current) return
     if (!background) {
       statementsManualLoading.current = false
       setLoadingStatements(false)
     }
+    const error = pendingResult.error ?? confirmedResult?.error
     if (error) {
       if (!background) setNotice({ type: 'error', text: error.message })
       return
     }
-    setStatements((data ?? []) as StoredStatement[])
-  }, [mode, workerId])
+    if (confirmedResult) confirmedStatements.current = (confirmedResult.data ?? []) as StoredStatement[]
+    lastPendingIds.current = pendingIds
+    setStatements([...pending, ...confirmedStatements.current])
+  }, [workerId])
 
   const loadMasters = useCallback(async () => {
     const [masterResult, purchaseInventoryResult] = await Promise.all([
@@ -410,19 +422,20 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   }, [workerId])
 
   useEffect(() => {
-    if (mode !== 'reader' && mode !== 'pending') return
+    if (mode !== 'reader' && mode !== 'list') return
     // Polling also catches work submitted from another terminal without a Realtime grant.
     let refreshing = false
-    const refresh = () => {
+    const refresh = (refreshConfirmed = false) => {
       if (document.hidden || refreshing) return
       refreshing = true
-      void Promise.all([loadCaptureJobs(), mode === 'pending' ? loadStatements(true) : null])
+      void Promise.all([loadCaptureJobs(), mode === 'list' ? loadStatements(true, refreshConfirmed) : null])
         .finally(() => { refreshing = false })
     }
     void loadCaptureJobs()
-    const timer = window.setInterval(refresh, 5000)
-    window.addEventListener('focus', refresh)
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh) }
+    const timer = window.setInterval(() => refresh(), 5000)
+    const refreshOnFocus = () => refresh(true)
+    window.addEventListener('focus', refreshOnFocus)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refreshOnFocus) }
   }, [loadCaptureJobs, loadStatements, mode])
 
   useEffect(() => {
@@ -434,7 +447,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- RPC results synchronize this view with Supabase.
-    if (mode === 'list' || mode === 'pending') void loadStatements()
+    if (mode === 'list') void loadStatements()
     void loadMasters()
   }, [loadMasters, loadStatements, mode])
 
@@ -442,16 +455,17 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const displayedStatements = useMemo(() => {
     const term = search.trim().toLowerCase()
     const filtered = term
-      ? statements.filter((statement) => [statement.statement_date, statement.document_number, statement.recipient, statement.issuer, statement.invoice_number, ...statement.items.flatMap((item) => [item.origin, item.product_name])].some((value) => String(value ?? '').toLowerCase().includes(term)))
+      ? statements.filter((statement) => [statement.pending ? '確認待ち' : '確認済み', statement.statement_date, statement.document_number, statement.recipient, statement.issuer, statement.invoice_number, ...statement.items.flatMap((item) => [item.origin, item.product_name])].some((value) => String(value ?? '').toLowerCase().includes(term)))
       : statements
-    return [...filtered].sort((left, right) => mode === 'pending'
-      ? right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id)
-      :
-      right.statement_date.localeCompare(left.statement_date)
-      || (right.created_at ?? '').localeCompare(left.created_at ?? '')
-      || right.document_number.localeCompare(left.document_number, 'ja', { numeric: true }),
-    )
-  }, [mode, search, statements])
+    return [...filtered].sort((left, right) => {
+      const statusOrder = Number(Boolean(right.pending)) - Number(Boolean(left.pending))
+      if (statusOrder) return statusOrder
+      if (left.pending) return right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id)
+      return right.statement_date.localeCompare(left.statement_date)
+        || (right.created_at ?? '').localeCompare(left.created_at ?? '')
+        || right.document_number.localeCompare(left.document_number, 'ja', { numeric: true })
+    })
+  }, [search, statements])
 
   const startManual = () => {
     setNotice(null)
@@ -679,7 +693,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     setEditor(null)
     setSelectedStatement(null)
     setNotice({ type: 'success', text: editor.pending ? '仕切書を確認し、確定しました。' : statementId && statementId !== editor.id ? '同じ仕切書№の登録を上書きしました。' : '仕切書を保存しました。' })
-    if (mode === 'list' || mode === 'pending') await loadStatements()
+    if (mode === 'list') await loadStatements()
   }
 
   const saveStatement = async () => {
@@ -1013,7 +1027,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const visibleCaptureJobs = captureJobs.filter(job => job.status !== 'succeeded' && job.status !== 'cancelled')
 
   return <div className="purchase-statement-page">
-    <div className="page-heading"><p>{mode === 'reader' ? '仕切書読込み' : mode === 'pending' ? '確認待ちの仕切書' : mode === 'list' ? '確認済みの仕切書' : '仕切書の入力候補と在庫管理に使用する項目を管理します。'}</p></div>
+    <div className="page-heading"><p>{mode === 'reader' ? '仕切書読込み' : mode === 'list' ? '仕切書一覧' : '仕切書の入力候補と在庫管理に使用する項目を管理します。'}</p></div>
     {notice && <div className={`notice ${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
     {mode === 'reader' && canOperate && <>
       <input ref={cameraRef} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (file) void preparePhoto(file) }} />
@@ -1022,7 +1036,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       {captureRetry && !busy && <div className="purchase-statement-retry"><button className="secondary-button" type="button" onClick={() => void retryCapture()}><RefreshCw size={18} />保存を再試行</button></div>}
       {editorForm}
     </>}
-    {(mode === 'reader' || mode === 'pending') && <section className="purchase-queue-section" aria-label="画像解析の待ち行列">
+    {(mode === 'reader' || mode === 'list') && <section className="purchase-queue-section" aria-label="画像解析の待ち行列">
       <div className="purchase-statement-section-heading"><h2>画像解析</h2><button className="icon-button" type="button" title="解析状況を再読込" aria-label="解析状況を再読込" onClick={() => void loadCaptureJobs()}><RefreshCw size={18} /></button></div>
       {queueError && <p className="notice error" role="alert">解析状況を取得できませんでした。{queueError}</p>}
       <div className="purchase-queue-counts" role="status">解析待ち {visibleCaptureJobs.filter(job => job.status === 'queued').length}件 ／ 解析中 {visibleCaptureJobs.filter(job => job.status === 'processing').length}件 ／ 失敗 {visibleCaptureJobs.filter(job => job.status === 'failed').length}件</div>
@@ -1041,22 +1055,21 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         {visibleCaptureJobs.length === 0 && <tr><td colSpan={6} className="empty-state">待ち行列に画像はありません</td></tr>}
       </tbody></table></div>
     </section>}
-    {(mode === 'list' || mode === 'pending') && <>
+    {mode === 'list' && <>
       {selectedStatement ? !editor && statementDetail : <>
-        <div className="search-row"><div className="search-input-wrap"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="日付・仕切書№・担当者・仕入先・産地・品名を検索" /></div><button className="secondary-button" type="button" onClick={() => void loadStatements()} disabled={loadingStatements}><RefreshCw size={17} />{loadingStatements ? '読込中' : '再読込'}</button></div>
+        <div className="search-row"><div className="search-input-wrap"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="状態・日付・仕切書№・担当者・仕入先・産地・品名を検索" /></div><button className="secondary-button" type="button" onClick={() => void loadStatements()} disabled={loadingStatements}><RefreshCw size={17} />{loadingStatements ? '読込中' : '再読込'}</button></div>
         <div className="purchase-statement-list-count">{loadingStatements ? '一覧を読み込んでいます' : `${displayedStatements.length}仕切書・${displayedStatements.reduce((sum, statement) => sum + statement.items.length, 0)}明細`}</div>
-        <div className="purchase-statement-overview-wrap"><table className="purchase-statement-overview"><thead><tr>{mode === 'pending' && <><th>読取者</th><th>読取日時</th><th>画像</th></>}<th>仕切書№</th><th>内容</th><th>数量</th><th>単価</th><th>日付</th><th>担当者</th><th>金額（税込）</th><th>仕入先</th></tr></thead>
+        <div className="purchase-statement-overview-wrap"><table className="purchase-statement-overview"><thead><tr><th>状態</th><th>仕切書№</th><th>内容</th><th>数量</th><th>単価</th><th>日付</th><th>担当者</th><th>金額（税込）</th><th>仕入先</th><th>読取者</th><th>読取日時</th><th>画像</th></tr></thead>
           {displayedStatements.map((statement, statementIndex) => {
             const rows: Array<StoredItem | null> = statement.items.length > 0 ? statement.items : [null]
-            return <tbody className={`${statementIndex % 2 === 0 ? 'statement-even' : 'statement-odd'} ${mode === 'pending' ? 'purchase-statement-pending-rows' : ''}`} key={statement.id}>{rows.map((item, itemIndex) => <tr key={item?.id ?? statement.id} onClick={mode === 'pending' ? () => openPendingStatement(statement) : undefined}>
-              {itemIndex === 0 && mode === 'pending' && <><td rowSpan={rows.length}>{statement.created_by_worker_name}</td><td rowSpan={rows.length}>{new Date(statement.created_at).toLocaleString('ja-JP')}</td><td rowSpan={rows.length}>{statement.source_type === 'manual' ? '手入力' : statement.image_path ? '保存済み' : '保存未完了'}</td></>}
-              {itemIndex === 0 && <td rowSpan={rows.length}><button className="purchase-statement-number-link" type="button" onClick={(event) => { event.stopPropagation(); if (mode === 'pending') openPendingStatement(statement); else setSelectedStatement(statement) }}>{statement.document_number || '№未読取'}</button></td>}
+            return <tbody className={`${statementIndex % 2 === 0 ? 'statement-even' : 'statement-odd'} ${statement.pending ? 'purchase-statement-pending-rows' : ''}`} key={statement.id}>{rows.map((item, itemIndex) => <tr key={item?.id ?? statement.id} onClick={statement.pending ? () => openPendingStatement(statement) : undefined}>
+              {itemIndex === 0 && <><td className="purchase-statement-review-status" rowSpan={rows.length}>{statement.pending ? '確認待ち' : ''}</td><td rowSpan={rows.length}><button className="purchase-statement-number-link" type="button" onClick={(event) => { event.stopPropagation(); if (statement.pending) openPendingStatement(statement); else setSelectedStatement(statement) }}>{statement.document_number || '№未読取'}</button></td></>}
               <td>{item ? [formatJapaneseCropYear(item.crop_year), item.origin, item.product_name].filter(Boolean).join(' ') : ''}</td><td className="number-cell">{item?.quantity == null ? '' : `${Number(item.quantity).toLocaleString('ja-JP')}${item.unit ? ` ${item.unit}` : ''}`}</td><td className="number-cell">{item?.unit_price == null ? '' : Number(item.unit_price).toLocaleString('ja-JP')}</td>
-              {itemIndex === 0 && <><td rowSpan={rows.length}>{renderStatementDate(statement)}</td><td rowSpan={rows.length}>{statement.recipient || '―'}</td><td className="number-cell" rowSpan={rows.length}>{statement.total_amount == null ? '―' : Number(statement.total_amount).toLocaleString('ja-JP')}</td><td rowSpan={rows.length}>{statement.issuer || '―'}</td></>}
+              {itemIndex === 0 && <><td rowSpan={rows.length}>{renderStatementDate(statement)}</td><td rowSpan={rows.length}>{statement.recipient || '―'}</td><td className="number-cell" rowSpan={rows.length}>{statement.total_amount == null ? '―' : Number(statement.total_amount).toLocaleString('ja-JP')}</td><td rowSpan={rows.length}>{statement.issuer || '―'}</td><td rowSpan={rows.length}>{statement.created_by_worker_name || '―'}</td><td rowSpan={rows.length}>{statement.created_at ? new Date(statement.created_at).toLocaleString('ja-JP') : '―'}</td><td rowSpan={rows.length}>{statement.source_type === 'manual' ? '手入力' : statement.image_path ? '保存済み' : statement.pending ? '保存未完了' : '―'}</td></>}
             </tr>)}</tbody>
           })}
         </table></div>
-        {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{mode === 'pending' ? '確認待ちの仕切書はありません' : '登録された仕切書はありません'}</div>}
+        {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{search.trim() ? '条件に一致する仕切書はありません' : '登録された仕切書はありません'}</div>}
       </>}
       {editor && <div className="modal-backdrop purchase-statement-edit-backdrop" role="presentation"><section className={`registration-modal purchase-statement-edit-modal${dockedImageOpen ? ' purchase-statement-edit-split' : ''}`} role="dialog" aria-modal="true" aria-label={editor.pending ? '仕切書を確認' : '仕切書を編集'}>{editorForm}
         {floatingImage && (viewingImageUrl || dockedImageOpen) && <PurchaseStatementFloatingImage url={viewingImageUrl} docked={dockedImageOpen} failed={imageDisplayFailed} onError={() => setImageDisplayFailed(true)} onClose={closeImage} />}
