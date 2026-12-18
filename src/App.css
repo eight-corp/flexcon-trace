@@ -346,7 +346,7 @@
 .purchase-statement-detail-summary dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .purchase-statement-detail-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .registration-modal.purchase-statement-image-modal { --statement-image-area-height: max(96px, calc(var(--visual-viewport-height, 100dvh) - 185px)); width: min(calc(100% - 24px), 980px); margin: auto; border: 0; border-radius: 8px; }
-.purchase-statement-image-modal:not([open]) { display: none; }
+.purchase-statement-image-modal:is(dialog):not([open]) { display: none; }
 .purchase-statement-image-modal::backdrop { background: rgba(17, 24, 19, .72); }
 .purchase-statement-image-modal .modal-header { align-items: center; gap: 8px; margin-bottom: 8px; }
 .purchase-statement-image-modal .modal-header button { white-space: nowrap; }
@@ -355,6 +355,15 @@
 .purchase-statement-image-controls output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .purchase-statement-image-viewport { flex: none; width: 100%; min-height: 0; max-height: var(--statement-image-area-height); overflow: auto; overscroll-behavior: contain; touch-action: none; user-select: none; border: 1px solid var(--line); border-radius: 6px; background: #f4f5f4; }
 .purchase-statement-image-viewport img { display: block; width: 100%; max-width: none; height: auto; margin-inline: auto; }
+.registration-modal.purchase-statement-floating-image { --statement-image-area-height: max(76px, calc(var(--visual-viewport-height, 100dvh) * .55 - 105px)); position: fixed; z-index: 1; top: calc(max(var(--app-top-height, 64px), var(--visual-viewport-offset-top, 0px)) + 12px); right: 12px; width: min(48vw, 560px); max-height: calc(var(--visual-viewport-height, 100dvh) - 12px); margin: 0; padding: 10px; border: 1px solid var(--line); box-shadow: 0 8px 32px rgba(0, 0, 0, .3); scrollbar-gutter: auto; }
+.purchase-statement-floating-image .modal-header h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; }
+.purchase-statement-image-move { width: 100%; display: flex; align-items: center; gap: 6px; padding: 8px 4px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: move; touch-action: none; user-select: none; }
+.purchase-statement-image-move svg { flex-shrink: 0; }
+@media (max-width: 640px) {
+  .registration-modal.purchase-statement-floating-image { --statement-image-area-height: max(76px, calc(var(--visual-viewport-height, 100dvh) * .45 - 58px)); width: 80vw; padding: 6px; top: calc(max(var(--app-top-height, 64px), var(--visual-viewport-offset-top, 0px)) + 8px); right: 8px; }
+  .purchase-statement-floating-image .modal-header { gap: 4px; }
+  .purchase-statement-floating-image .modal-header .secondary-button { min-height: 34px; padding: 4px 6px; }
+}
 @media (hover: none) and (pointer: coarse) {
   .purchase-statement-image-controls { display: none; }
 }

@@ -4,7 +4,7 @@ import { ArrowLeft, Camera, Check, ChevronDown, ChevronUp, FileImage, Keyboard, 
 import { supabase } from '../lib/supabase'
 import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseCropYearInput, JapaneseDateInput } from './JapaneseDateInput'
-import { PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
+import { PurchaseStatementFloatingImage, PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
 
 type Mode = 'reader' | 'pending' | 'list' | 'master'
 type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
@@ -338,10 +338,19 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const statementsManualLoading = useRef(false)
   const captureRequest = useRef(0)
 
+  const closeImage = useCallback((restoreFocus = true) => {
+    setViewingImageUrl('')
+    setImageDisplayFailed(false)
+    if (restoreFocus) imageTriggerRef.current?.focus({ preventScroll: true })
+    imageTriggerRef.current = null
+  }, [])
+
+  const floatingImage = Boolean(editor?.pending && selectedStatement?.image_path)
+
   useEffect(() => {
     const dialog = imageDialogRef.current
-    if (viewingImageUrl && dialog && !dialog.open) dialog.showModal()
-  }, [viewingImageUrl])
+    if (viewingImageUrl && !floatingImage && dialog && !dialog.open) dialog.showModal()
+  }, [viewingImageUrl, floatingImage])
 
   const loadStatements = useCallback(async (background = false) => {
     if (background && statementsManualLoading.current) return
@@ -622,6 +631,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     })
     setBusy(false)
     if (error) return setNotice({ type: 'error', text: error.message })
+    closeImage(false)
     setEditor(null)
     setSelectedStatement(null)
     setNotice({ type: 'success', text: '修正を保存しました。仕切書は確認待ちです。' })
@@ -662,6 +672,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       }
     }
     setBusy(false)
+    closeImage(false)
     setEditor(null)
     setSelectedStatement(null)
     setNotice({ type: 'success', text: editor.pending ? '仕切書を確認し、確定しました。' : statementId && statementId !== editor.id ? '同じ仕切書№の登録を上書きしました。' : '仕切書を保存しました。' })
@@ -754,6 +765,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       if (imageError) imageWarning = ' 画像ファイルだけ削除できなかったため、管理者へ確認してください。'
     }
     setBusy(false)
+    closeImage(false)
     setEditor(null)
     setSelectedStatement(null)
     setNotice({ type: imageWarning ? 'error' : 'success', text: `仕切書を削除しました。${imageWarning}` })
@@ -922,7 +934,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     <div className="purchase-statement-editor-heading"><div><h2>{editor.pending ? '仕切書を確認' : editor.id ? '仕切書を編集' : '仕切書を手入力'}</h2>{editor.pending && <p>読取者：{editor.readerName}</p>}</div>
       <div className="purchase-statement-heading-actions">
         {editor.pending && selectedStatement?.image_path && statementImageButton(selectedStatement)}
-        <button className="icon-button" type="button" title="入力を閉じる" aria-label="入力を閉じる" onClick={() => { setEditor(null); setSelectedStatement(null) }} disabled={busy}><X size={20} /></button>
+        <button className="icon-button" type="button" title="入力を閉じる" aria-label="入力を閉じる" onClick={() => { closeImage(false); setEditor(null); setSelectedStatement(null) }} disabled={busy}><X size={20} /></button>
       </div>
     </div>
     {editor.pending && !canConfirmPending && <div className="notice warning" role="status">読取者本人は確認できません。修正を保存し、別の担当者に確認を依頼してください。</div>}
@@ -965,7 +977,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     </section>
     <div className="modal-actions">
       {editor.pending && selectedStatement && canDeleteStatement(selectedStatement) && <button className="danger-button" type="button" onClick={() => void deleteStatement(selectedStatement)} disabled={busy}><Trash2 size={17} />削除</button>}
-      <button className="secondary-button" type="button" onClick={() => { setEditor(null); setSelectedStatement(null) }} disabled={busy}>取消</button>
+      <button className="secondary-button" type="button" onClick={() => { closeImage(false); setEditor(null); setSelectedStatement(null) }} disabled={busy}>取消</button>
       <button className={canConfirmPending ? 'secondary-button' : 'primary-button'} type="submit" disabled={busy}><Save size={18} />
         {busy ? '処理中...' : editor.pending ? '修正を保存' : editor.id ? '仕切書を保存' : '確認待ちに保存'}
       </button>
@@ -1034,7 +1046,9 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         </table></div>
         {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{mode === 'pending' ? '確認待ちの仕切書はありません' : '登録された仕切書はありません'}</div>}
       </>}
-      {editor && <div className="modal-backdrop purchase-statement-edit-backdrop" role="presentation"><section className="registration-modal purchase-statement-edit-modal" role="dialog" aria-modal="true" aria-label={editor.pending ? '仕切書を確認' : '仕切書を編集'}>{editorForm}</section></div>}
+      {editor && <div className="modal-backdrop purchase-statement-edit-backdrop" role="presentation"><section className="registration-modal purchase-statement-edit-modal" role="dialog" aria-modal="true" aria-label={editor.pending ? '仕切書を確認' : '仕切書を編集'}>{editorForm}
+        {floatingImage && viewingImageUrl && <PurchaseStatementFloatingImage url={viewingImageUrl} failed={imageDisplayFailed} onError={() => setImageDisplayFailed(true)} onClose={closeImage} />}
+      </section></div>}
     </>}
     {mode === 'master' && isAdmin && <div className="purchase-statement-master-grid">
       {standardMasterTypes.map((type) => {
@@ -1069,13 +1083,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       </section>
     </div>}
     {duplicateStatement && editor && <div className="modal-backdrop" role="presentation"><section className="registration-modal purchase-statement-duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-statement-duplicate-title"><div className="modal-header"><div><h2 id="purchase-statement-duplicate-title">同じ仕切書№が登録されています</h2><p>仕切書№「{duplicateStatement.document_number}」は{formatJapaneseDate(duplicateStatement.statement_date)}に登録済みです。</p></div></div><p>現在の内容で既存の仕切書を上書きしますか？</p><div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setDuplicateStatement(null)} disabled={busy}>キャンセル</button><button className="primary-button" type="button" onClick={() => void persistStatement(duplicateStatement.id)} disabled={busy}><Save size={18} />{busy ? '上書き中...' : '上書き'}</button></div></section></div>}
-    {viewingImageUrl && <dialog ref={imageDialogRef} className="registration-modal purchase-statement-image-modal" aria-label="保存した仕切書画像"
-      onClose={() => {
-        setViewingImageUrl('')
-        setImageDisplayFailed(false)
-        imageTriggerRef.current?.focus({ preventScroll: true })
-        imageTriggerRef.current = null
-      }}
+    {viewingImageUrl && !floatingImage && <dialog ref={imageDialogRef} className="registration-modal purchase-statement-image-modal" aria-label="保存した仕切書画像"
+      onClose={() => closeImage()}
       onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
       <div className="modal-header"><h2>保存した仕切書画像</h2><button className="secondary-button" type="button" aria-label="画像を閉じる" onClick={() => imageDialogRef.current?.close()}><X size={18} />閉じる</button></div>
       {imageDisplayFailed ? <div className="notice error" role="alert">画像を表示できませんでした。閉じてから「画像を表示」をもう一度押してください。</div>

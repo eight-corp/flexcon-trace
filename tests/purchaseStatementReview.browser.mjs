@@ -339,6 +339,38 @@ try {
       await reviewPopup.waitFor({ state: 'detached' })
       await dialog.waitFor()
       assert.equal(await quantity.inputValue(), '2')
+      await editorImage.click()
+      await reviewPopup.waitFor()
+      const moveHandle = reviewPopup.getByRole('button', { name: '画像ウィンドウを移動', exact: true })
+      const initialPanel = await reviewPopup.boundingBox()
+      const handleBounds = await moveHandle.boundingBox()
+      const start = { x: Math.round(handleBounds.x + handleBounds.width / 2), y: Math.round(handleBounds.y + handleBounds.height / 2) }
+      const end = { x: start.x - (width === 390 ? 45 : 180), y: start.y + 440 }
+      if (width === 390) {
+        const cdp = await reviewer.context().newCDPSession(reviewer)
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x - 12, y: start.y + 40 }] })
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] })
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        } finally { await cdp.detach() }
+      } else {
+        await reviewer.mouse.move(start.x, start.y)
+        await reviewer.mouse.down()
+        await reviewer.mouse.move(end.x, end.y, { steps: 8 })
+        await reviewer.mouse.up()
+      }
+      await reviewer.waitForFunction(({x, y}) => {
+        const panel = document.querySelector('.purchase-statement-floating-image').getBoundingClientRect()
+        return panel.x < x && panel.y > y + 100
+      }, initialPanel, { timeout: 5000 })
+      const supplier = dialog.getByLabel('仕入先', { exact: true })
+      await supplier.click()
+      await supplier.fill('画像を見ながら修正した仕入先')
+      assert.equal(await supplier.inputValue(), '画像を見ながら修正した仕入先')
+      assert.equal(await reviewPopup.isVisible(), true)
+      await reviewPopup.getByRole('button', { name: '画像を閉じる', exact: true }).click()
+      await reviewPopup.waitFor({ state: 'detached' })
       const amount = items.locator('td[data-label="金額"] input')
       await amount.click(); await amount.fill('2000')
       const tax = dialog.getByLabel('消費税額', { exact: true })
@@ -349,8 +381,19 @@ try {
       await dialog.getByRole('button', { name: '確認して確定', exact: true }).click()
       await dialog.getByRole('alert').filter({ hasText: '保管先倉庫を選択してください。' }).waitFor()
       await dialog.getByLabel('保管先倉庫', { exact: true }).selectOption(statementWarehouseId)
-      await dialog.getByRole('button', { name: '確認して確定', exact: true }).click()
+      await editorImage.click()
+      await reviewPopup.waitFor()
+      const confirmButton = dialog.getByRole('button', { name: '確認して確定', exact: true })
+      if (width === 1440) {
+        for (let step = 0; step < 36; step++) await moveHandle.press('ArrowLeft')
+      } else {
+        await confirmButton.scrollIntoViewIfNeeded()
+        const confirmBounds = await confirmButton.boundingBox()
+        if (confirmBounds.y < 450) for (let step = 0; step < 20; step++) await moveHandle.press('ArrowDown')
+      }
+      await confirmButton.click()
       await dialog.waitFor({ state: 'detached' })
+      await reviewPopup.waitFor({ state: 'detached' })
       await reviewer.getByRole('status').filter({ hasText: '仕切書を確認し、確定しました' }).waitFor()
       await reviewer.getByRole('button', { name: '101', exact: true }).waitFor()
       assert.equal(await reviewer.getByRole('button', { name: '100', exact: true }).count(), 0)
