@@ -8,7 +8,7 @@ import { PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
 import { statementInvoiceExemptionErrors, statementReviewWarnings } from '../../supabase/functions/_shared/statement-review-warnings'
 
 type Mode = 'reader' | 'list' | 'master'
-type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
+type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void; masterTab?: MasterTab; onMasterBusyChange?: (busy: boolean) => void }
 type SourceType = 'camera' | 'manual'
 type ProductDrop = { sourceId: string; targetId: string; after: boolean }
 type ProductDrag = ProductDrop & { pointerId: number; clientY: number; table: HTMLTableElement; frame: number }
@@ -86,7 +86,7 @@ type StoredStatement = {
 const isStatementOverviewItem = (item: StoredItem) => item.product_name?.trim() !== '免税'
 
 type MasterType = 'recipient' | 'origin' | 'product' | 'category' | 'storage_location' | 'customer'
-const masterTabs = [
+export const masterTabs = [
   { id: 'recipient', label: '社員管理' },
   { id: 'product', label: '在庫商品管理' },
   { id: 'purchaseInventory', label: '仕入商品管理' },
@@ -94,7 +94,7 @@ const masterTabs = [
   { id: 'customer', label: '販売先管理' },
   { id: 'origin', label: '産地' },
 ] as const
-type MasterTab = typeof masterTabs[number]['id']
+export type MasterTab = typeof masterTabs[number]['id']
 type MasterValue = {
   id: string
   value_type: MasterType
@@ -402,7 +402,7 @@ async function resizePhoto(file: File) {
   }
 }
 
-export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, onPhotoPendingChange }: Props) {
+export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, onPhotoPendingChange, masterTab = 'recipient', onMasterBusyChange }: Props) {
   const { formatDate: formatJapaneseDate, formatCropYear: formatJapaneseCropYear } = useCalendarMode()
   const currentYear = Number(new Intl.DateTimeFormat('ja-JP-u-ca-gregory', { year: 'numeric', timeZone: 'Asia/Tokyo' }).formatToParts(new Date()).find((part) => part.type === 'year')?.value)
   const dateWarning = '仕切書の日付が現在の年の前後1年を超えています。原画像を確認してください。'
@@ -416,13 +416,19 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const cameraRef = useRef<HTMLInputElement>(null)
   const [statements, setStatements] = useState<StoredStatement[]>([])
   const [masters, setMasters] = useState<MasterValue[]>([])
-  const [masterTab, setMasterTab] = useState<MasterTab>('recipient')
   const productDrag = useRef<ProductDrag | null>(null)
   const [productDrop, setProductDrop] = useState<ProductDrop | null>(null)
   useEffect(() => () => {
     if (productDrag.current) cancelAnimationFrame(productDrag.current.frame)
     productDrag.current = null
   }, [])
+  useEffect(() => {
+    if (productDrag.current) {
+      cancelAnimationFrame(productDrag.current.frame)
+      productDrag.current = null
+      setProductDrop(null)
+    }
+  }, [masterTab])
   const [mastersLoaded, setMastersLoaded] = useState(false)
   const [masterDrafts, setMasterDrafts] = useState<Record<MasterType, string>>({ recipient: '', origin: '', product: '', category: '', storage_location: '', customer: '' })
   const [productCategoryId, setProductCategoryId] = useState('')
@@ -441,6 +447,11 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [filters, setFilters] = useState<StatementFilters>(emptyStatementFilters)
   const [filterError, setFilterError] = useState('')
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!onMasterBusyChange) return
+    onMasterBusyChange(busy)
+    return () => onMasterBusyChange(false)
+  }, [busy, onMasterBusyChange])
   const [loadingStatements, setLoadingStatements] = useState(mode === 'list')
   const [captureRetry, setCaptureRetry] = useState<Editor | null>(null)
   const [captureCount, setCaptureCount] = useState(0)
@@ -1436,27 +1447,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{Object.values(filters).some(value => value !== '' && value !== 'all') ? '条件に一致する仕切書はありません' : '登録された仕切書はありません'}</div>}
       </>}
     </>}
-    {mode === 'master' && isAdmin && <>
-      <div className="purchase-statement-master-tabs" role="tablist" aria-label="マスタ管理" onKeyDown={event => {
-        if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-        const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-        const current = tabs.indexOf(document.activeElement as HTMLButtonElement)
-        if (current < 0) return
-        event.preventDefault()
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-        tabs[next].focus()
-        tabs[next].click()
-      }}>
-        {masterTabs.map(tab => <button key={tab.id} id={`statement-master-tab-${tab.id}`} type="button" role="tab" aria-controls="statement-master-panel" aria-selected={masterTab === tab.id} tabIndex={masterTab === tab.id ? 0 : -1} className={masterTab === tab.id ? 'active' : ''} disabled={busy} onClick={() => {
-          if (productDrag.current) {
-            cancelAnimationFrame(productDrag.current.frame)
-            productDrag.current = null
-            setProductDrop(null)
-          }
-          setMasterTab(tab.id)
-        }}>{tab.label}</button>)}
-      </div>
-      <div className="purchase-statement-master-grid" id="statement-master-panel" role="tabpanel" aria-labelledby={`statement-master-tab-${masterTab}`}>
+    {mode === 'master' && isAdmin && <div className="purchase-statement-master-grid" id="statement-master-panel" role="tabpanel" aria-labelledby={`statement-master-tab-${masterTab}`}>
       {standardMasterTypes.map((type) => {
         const items = masters.filter((item) => item.value_type === type)
         return <section className="section-band" key={type}>
@@ -1487,8 +1478,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           <button className="secondary-button" disabled={busy}><Plus size={17} />追加</button>
         </form><button className="primary-button" type="button" onClick={() => void savePurchaseInventoryMasterGroup()} disabled={busy || purchaseInventoryMasters.length === 0}><Save size={17} />変更を保存</button></div>
       </section>}
-      </div>
-    </>}
+      </div>}
     {duplicateStatement && editor && <div className="modal-backdrop" role="presentation"><section className="registration-modal purchase-statement-duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-statement-duplicate-title"><div className="modal-header"><div><h2 id="purchase-statement-duplicate-title">同じ仕切書№が登録されています</h2><p>仕切書№「{duplicateStatement.document_number}」は{formatJapaneseDate(duplicateStatement.statement_date)}に登録済みです。</p></div></div><p>現在の内容で既存の仕切書を上書きしますか？</p><div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setDuplicateStatement(null)} disabled={busy}>キャンセル</button><button className="primary-button" type="button" onClick={() => void persistStatement(duplicateStatement.id)} disabled={busy}><Save size={18} />{busy ? '上書き中...' : '上書き'}</button></div></section></div>}
     {viewingImageUrl && <dialog ref={imageDialogRef} className="registration-modal purchase-statement-image-modal" aria-label="保存した仕切書画像"
       onClose={() => closeImage()}

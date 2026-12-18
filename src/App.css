@@ -198,6 +198,11 @@
 .statement-navigation button.active { background: #176b55; color: #fff; border-color: #176b55; }
 .statement-navigation button:disabled { opacity: .5; cursor: default; }
 .statement-navigation button:focus-visible, .statement-navigation-toggle:focus-visible { outline: 2px solid #2378b1; outline-offset: 1px; }
+.statement-master-parent-chevron { margin-left: auto; }
+.statement-navigation button[aria-expanded="false"] .statement-master-parent-chevron { transform: rotate(-90deg); }
+.statement-master-subtabs { display: flex; flex-direction: column; gap: 3px; margin-left: 16px; padding-left: 7px; border-left: 1px solid var(--line); }
+.statement-navigation .statement-master-subtabs button { min-height: 38px; padding: 6px 8px; font-size: 13px; }
+.statement-navigation .statement-master-subtabs button.active { border-color: transparent; background: var(--green-soft); color: var(--green-dark); }
 
 @media (max-width: 760px) {
   .statement-app-shell { display: block; padding-bottom: env(safe-area-inset-bottom); }
@@ -551,11 +556,6 @@
   .purchase-statement-information-layout.has-preview { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .purchase-statement-preview-media img { max-height: 320px; }
 }
-.purchase-statement-master-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
-.purchase-statement-master-tabs button { min-height: 40px; padding: 6px 14px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: #667168; font-weight: 700; white-space: nowrap; }
-.purchase-statement-master-tabs button.active { border-bottom-color: var(--green); color: var(--green-dark); }
-.purchase-statement-master-tabs button:hover:not(:disabled) { background: var(--green-soft); }
-.purchase-statement-master-tabs button:focus-visible { outline: 2px solid #2378b1; outline-offset: -2px; }
 .purchase-statement-master-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .purchase-statement-master-grid section { min-width: 0; display: grid; gap: 10px; align-content: start; }
 .purchase-statement-master-grid h2 { margin: 0; }
@@ -1438,8 +1438,6 @@ table thead th { text-align: center !important; }
   .purchase-statement-detail-screen { padding: 0; }
   .purchase-statement-detail-heading { align-items: flex-start; flex-direction: column; }
   .purchase-statement-detail-summary { grid-template-columns: 1fr; }
-  .purchase-statement-master-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
-  .purchase-statement-master-tabs button { padding: 6px 3px; font-size: 13px; }
   .purchase-statement-product-master, .purchase-inventory-master { grid-column: auto; }
   .inventory-entry-toolbar .inventory-mode-switch { width: 100%; }
   .inventory-import-actions { width: 100%; }

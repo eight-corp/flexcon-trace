@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, Boxes, Camera, ClipboardList, FileSignature, House, List, LogOut, Menu, NotebookPen, Settings2, Truck, Wheat, X } from 'lucide-react'
+import { ArrowLeft, Boxes, Camera, ChevronDown, ClipboardList, FileSignature, House, List, LogOut, Menu, NotebookPen, Settings2, Truck, Wheat, X } from 'lucide-react'
 import { AuthorizationManager, type AuthorizationListState, type AuthorizationListScroll } from './components/AuthorizationManager'
 import { InspectionRecordManager, type InspectionRecordTarget, type InspectionSummaryState, type InspectionSummaryScroll } from './components/InspectionRecordManager'
 import { InspectionOptionManager } from './components/InspectionOptionManager'
 import { InventoryManager } from './components/InventoryManager'
 import { MemoManager } from './components/MemoManager'
 import { ShipmentWorkspace } from './components/ShipmentWorkspace'
-import { PurchaseStatementManager } from './components/PurchaseStatementManager'
+import { PurchaseStatementManager, masterTabs, type MasterTab } from './components/PurchaseStatementManager'
 import { ShipmentScanner } from './components/ShipmentScanner'
 import { UndoButton } from './components/UndoButton'
 import { ReportingPeriodControl } from './components/ReportingPeriodControl'
@@ -42,13 +42,16 @@ function App() {
   const [undoVersion, setUndoVersion] = useState(0)
   const [statementPhotoPending, setStatementPhotoPending] = useState(false)
   const [statementMenuOpen, setStatementMenuOpen] = useState(false)
+  const [statementMasterTab, setStatementMasterTab] = useState<MasterTab>('recipient')
+  const [statementMasterBusy, setStatementMasterBusy] = useState(false)
   const statementMenuButtonRef = useRef<HTMLButtonElement>(null)
   const statementNavigationRef = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!statementMenuOpen) return
     const mobile = window.matchMedia('(max-width: 760px)')
     const nav = statementNavigationRef.current
-    const activeButton = nav?.querySelector<HTMLButtonElement>('button[aria-current="page"]:not(:disabled)')
+    const activeButton = nav?.querySelector<HTMLButtonElement>('button[role="tab"][aria-selected="true"]:not(:disabled)')
+      ?? nav?.querySelector<HTMLButtonElement>('button[aria-current="page"]:not(:disabled)')
       ?? nav?.querySelector<HTMLButtonElement>('button:not(:disabled)')
     activeButton?.focus({ preventScroll: true })
     const handleEscape = (event: KeyboardEvent) => {
@@ -203,6 +206,11 @@ function App() {
     setTab(next)
     if (statementMenuOpen) closeStatementMenu()
   }
+  const selectStatementMasterTab = (next: MasterTab) => {
+    if (next !== statementMasterTab) window.scrollTo(0, 0)
+    setStatementMasterTab(next)
+    selectStatementTab('statement-master')
+  }
   const toggleInventoryTabs = () => {
     if (showInventoryTabs && INVENTORY_TABS.includes(tab)) setTab('inspections')
     else if (!showInventoryTabs && !canOperate) setTab('inventory-history')
@@ -259,9 +267,28 @@ function App() {
           <button type="button" className={tab === 'statement-list' ? 'active' : ''} aria-current={tab === 'statement-list' ? 'page' : undefined} onClick={() => selectStatementTab('statement-list')} disabled={statementPhotoPending}>
             <List size={20} aria-hidden="true" /><span>仕切書一覧</span>
           </button>
-          {isAdmin && <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} onClick={() => selectStatementTab('statement-master')} disabled={statementPhotoPending}>
-            <Settings2 size={20} aria-hidden="true" /><span>マスタ管理</span>
-          </button>}
+          {isAdmin && <>
+            <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} aria-expanded={tab === 'statement-master'} aria-controls={tab === 'statement-master' ? 'statement-master-subtabs' : undefined} onClick={() => {
+              if (statementMenuOpen && tab !== 'statement-master') {
+                setTab('statement-master')
+                window.scrollTo(0, 0)
+              } else selectStatementTab('statement-master')
+            }} disabled={statementPhotoPending}>
+              <Settings2 size={20} aria-hidden="true" /><span>マスタ管理</span><ChevronDown size={15} className="statement-master-parent-chevron" aria-hidden="true" />
+            </button>
+            {tab === 'statement-master' && <div className="statement-master-subtabs" id="statement-master-subtabs" role="tablist" aria-label="マスタ管理" aria-orientation="vertical" onKeyDown={event => {
+              if (statementMasterBusy || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+              const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+              const current = tabs.indexOf(document.activeElement as HTMLButtonElement)
+              if (current < 0) return
+              event.preventDefault()
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length
+              tabs[next].focus()
+              tabs[next].click()
+            }}>
+              {masterTabs.map(master => <button key={master.id} id={`statement-master-tab-${master.id}`} type="button" role="tab" aria-controls="statement-master-panel" aria-selected={statementMasterTab === master.id} tabIndex={statementMasterTab === master.id ? 0 : -1} className={statementMasterTab === master.id ? 'active' : ''} disabled={statementMasterBusy} onClick={() => selectStatementMasterTab(master.id)}>{master.label}</button>)}
+            </div>}
+          </>}
         </nav>
       </>}
 
@@ -295,7 +322,7 @@ function App() {
         {!statementApplication && tab === 'inventory' && <InventoryManager view="balance" workerId={worker.worker_id} workerName={worker.worker_name} canOperate={canOperate} isAdmin={isAdmin} />}
         {statementApplication && tab === 'statement-reader' && canOperate && <PurchaseStatementManager mode="reader" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} onPhotoPendingChange={setStatementPhotoPending} />}
         {statementApplication && tab === 'statement-list' && <PurchaseStatementManager mode="list" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} />}
-        {statementApplication && tab === 'statement-master' && isAdmin && <PurchaseStatementManager mode="master" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} />}
+        {statementApplication && tab === 'statement-master' && isAdmin && <PurchaseStatementManager mode="master" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} masterTab={statementMasterTab} onMasterBusyChange={setStatementMasterBusy} />}
         {!statementApplication && tab === 'authorizations' && canOperate && (
           <AuthorizationManager
             workerId={worker.worker_id}

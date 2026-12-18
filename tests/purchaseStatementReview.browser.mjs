@@ -19,8 +19,15 @@ async function selectStatementTab(page, name) {
   const navigation = await showStatementNavigation(page)
   await navigation.getByRole('button', { name, exact: true }).click()
   if (await page.locator('.statement-navigation-toggle').isVisible()) {
-    await navigation.waitFor({ state: 'hidden' })
+    if (name === 'マスタ管理') await navigation.getByRole('tablist', { name: 'マスタ管理' }).waitFor()
+    else await navigation.waitFor({ state: 'hidden' })
   }
+}
+
+async function selectMasterSubtab(page, name) {
+  const navigation = await showStatementNavigation(page)
+  await navigation.getByRole('tab', { name, exact: true }).click()
+  if (await page.locator('.statement-navigation-toggle').isVisible()) await navigation.waitFor({ state: 'hidden' })
 }
 
 async function openStatementImageTab(page, link) {
@@ -599,21 +606,34 @@ try {
       const masterPanel = admin.getByRole('tabpanel')
       const masterTabLabels = ['社員管理', '在庫商品管理', '仕入商品管理', '保管場所管理', '販売先管理', '産地']
       await masterTabList.waitFor()
+      assert.equal(await masterTabList.getAttribute('aria-orientation'), 'vertical')
+      assert.equal(await masterTabList.evaluate(element => Boolean(element.closest('.statement-navigation'))), true)
       assert.deepEqual(await masterTabList.getByRole('tab').allTextContents(), masterTabLabels)
+      const subtabBoxes = await Promise.all((await masterTabList.getByRole('tab').all()).map(tab => tab.boundingBox()))
+      assert.ok(subtabBoxes.every((box, index) => index === 0 || (box.x === subtabBoxes[0].x && box.y > subtabBoxes[index - 1].y)))
       assert.equal(await masterTabList.getByRole('tab', { name: '社員管理', exact: true }).getAttribute('aria-selected'), 'true')
       assert.deepEqual(await masterPanel.getByRole('heading').allTextContents(), ['社員管理'])
+      await selectMasterSubtab(admin, '社員管理')
       const employeeDraft = masterPanel.getByRole('textbox', { name: '社員名', exact: true })
       await employeeDraft.fill('切替確認用')
       for (const name of ['仕入商品管理', '保管場所管理', '販売先管理', '産地']) {
-        await masterTabList.getByRole('tab', { name, exact: true }).click()
+        await selectMasterSubtab(admin, name)
         assert.deepEqual(await masterPanel.getByRole('heading').allTextContents(), [name])
       }
-      await masterTabList.getByRole('tab', { name: '社員管理', exact: true }).click()
+      await selectMasterSubtab(admin, '社員管理')
       assert.equal(await employeeDraft.inputValue(), '切替確認用')
       await employeeDraft.clear()
-      await masterTabList.getByRole('tab', { name: '在庫商品管理', exact: true }).click()
+      await selectMasterSubtab(admin, '在庫商品管理')
       assert.deepEqual(await masterPanel.getByRole('heading').allTextContents(), ['種別', '在庫商品管理'])
-      if (process.env.QA_ARTIFACTS) await admin.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-master-tabs-${width}.png`) })
+      if (process.env.QA_ARTIFACTS) {
+        await admin.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-master-tabs-${width}.png`) })
+        if (width === 390) {
+          await showStatementNavigation(admin)
+          await admin.waitForFunction(() => Math.abs(document.querySelector('.statement-navigation').getBoundingClientRect().left) < 1)
+          await admin.screenshot({ path: path.join(process.env.QA_ARTIFACTS, 'statement-master-sidebar-390.png') })
+          await selectMasterSubtab(admin, '在庫商品管理')
+        }
+      }
       const productMaster = admin.locator('.purchase-statement-product-master')
       const sourceHandle = productMaster.getByRole('button', { name: `${orderNames[0]}をドラッグして並び替え`, exact: true })
       const targetHandle = productMaster.getByRole('button', { name: `${orderNames[4]}をドラッグして並び替え`, exact: true })
@@ -672,7 +692,7 @@ try {
         })
         await selectStatementTab(admin, '仕切書一覧')
         await selectStatementTab(admin, 'マスタ管理')
-        await masterTabList.getByRole('tab', { name: '在庫商品管理', exact: true }).click()
+        await selectMasterSubtab(admin, '在庫商品管理')
         const lastHandle = productMaster.getByRole('button', { name: `${extraNames.at(-1)}をドラッグして並び替え`, exact: true })
         await lastHandle.waitFor()
         await sourceHandle.scrollIntoViewIfNeeded()
