@@ -66,5 +66,5 @@ export async function applyCurrentPurchaseStatementReviewMigrations(db) {
   await db.exec(fs.readFileSync('supabase/migrations/202609190004_purchase_statement_inventory_masters.sql', 'utf8'))
   await db.exec('alter function public.flexcon_list_purchase_statements(text) rename to flexcon_list_purchase_statements_internal')
   await db.exec(fs.readFileSync('supabase/migrations/202612150003_purchase_statement_confirmation_warehouse.sql', 'utf8'))
-  await db.exec(fs.readFileSync('supabase/migrations/20261218043440_purchase_statement_ignore_packaging.sql', 'utf8'))
+  await db.exec(fs.readFileSync('supabase/migrations/20261218044004_purchase_statement_ignore_packaging.sql', 'utf8'))
 }
