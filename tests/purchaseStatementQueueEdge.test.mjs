@@ -17,6 +17,21 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     await db.exec("update public.workers set worker_name = 'Reviewer Example' where worker_id = 'reviewer'")
     await db.exec(fs.readFileSync('supabase/migrations/202612150001_purchase_statement_document_recipient.sql', 'utf8'))
     await applyCurrentPurchaseStatementReviewMigrations(db)
+    const recipientId = await rpc('admin', 'flexcon_save_purchase_statement_recipient', {
+      p_worker_id: 'admin', p_name: 'Reviewer Example', p_recipient_surname: 'Reviewer',
+    })
+    assert.ok(recipientId)
+    const recipientRows = (await rpc('admin', 'flexcon_list_purchase_statement_master', { p_worker_id: 'admin' }))
+      .filter(row => row.value_type === 'recipient')
+      .map((row, index) => ({ id: row.id, name: row.name, recipient_surname: row.recipient_surname, sort_order: index + 1 }))
+    assert.equal(recipientRows.find(row => row.id === recipientId).recipient_surname, 'Reviewer')
+    await rpc('admin', 'flexcon_save_purchase_statement_recipient_group', { p_worker_id: 'admin', p_items: recipientRows })
+    await assert.rejects(rpc('reviewer', 'flexcon_save_purchase_statement_recipient_group', {
+      p_worker_id: 'reviewer', p_items: recipientRows,
+    }), /unauthorized/)
+    await assert.rejects(rpc('reviewer', 'flexcon_save_purchase_statement_recipient', {
+      p_worker_id: 'reviewer', p_name: 'Unauthorized', p_recipient_surname: 'Unauthorized',
+    }), /unauthorized/)
     await seedStatementWarehouse(db)
     const legacy = (await rpc('viewer', 'flexcon_list_purchase_statements', { p_worker_id: 'viewer' })).find(row => row.id === legacyId)
     assert.equal(Object.hasOwn(legacy.items[0], 'package_type'), false)
@@ -210,14 +225,17 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     assert.equal((await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' })).length, 1)
     failSave = false
     await db.exec(`insert into public.workers(worker_id, worker_name) values ('duplicate-reviewer', 'Reviewer Another'), ('sample', '見本太郎'), ('kubo', '久保英雄'), ('kubota', '久保田智博'), ('disabled', '久保田一郎');
-      insert into business_private.users(worker_id,enabled) values ('duplicate-reviewer',true),('sample',true),('kubo',true),('kubota',true),('disabled',false);`)
+      insert into business_private.users(worker_id,enabled) values ('duplicate-reviewer',true),('sample',true),('kubo',true),('kubota',true),('disabled',false);
+      insert into public.flexcon_purchase_statement_master_values(value_type,name,recipient_surname,active) values
+        ('recipient','Reviewer Another','Reviewer',true),('recipient','見本太郎','見本',true),
+        ('recipient','久保田智博','久保田',true),('recipient','久保田一郎','久保田',false);`)
     for (const [surname, expectedRecipient, wrongIssuer] of [
       ['', '', '見本宛先 株式会社'],
-      ['未登録', '未登録', 'T1234567890123'],
-      ['Reviewer', 'Reviewer', 'Reviewer'],
+      ['未登録', '', 'T1234567890123'],
+      ['Reviewer', '', 'Reviewer'],
       ['見本', '見本太郎', '１８１４０'],
       ['久保田', '久保田智博', '１８１４０'],
-      ['久保', '久保', '１８１４０'],
+      ['久保', '', '１８１４０'],
     ]) {
       documentRecipient = surname
       documentIssuer = wrongIssuer
@@ -230,7 +248,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       assert.equal(fallback.created_by_worker_id, 'reader')
       assert.equal(fallback.issuer, '')
       assert.ok(fallback.warnings.some(warning => warning.includes('No.と登録番号の間')))
-      assert.equal(fallback.warnings.some(warning => warning.includes('担当者をユーザー管理で特定できません')), ['', '未登録', 'Reviewer', '久保'].includes(surname))
+      assert.equal(fallback.warnings.some(warning => warning.includes('担当者の名字を担当者マスタで特定できません')), ['', '未登録', 'Reviewer', '久保'].includes(surname))
     }
 
     const manualId = crypto.randomUUID()

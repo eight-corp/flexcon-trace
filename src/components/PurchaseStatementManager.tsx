@@ -83,6 +83,7 @@ type MasterValue = {
   id: string
   value_type: MasterType
   name: string
+  recipient_surname?: string | null
   active: boolean
   sort_order: number
   product_category_id: string | null
@@ -351,6 +352,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [productIsVarietyRice, setProductIsVarietyRice] = useState(false)
   const [productEdits, setProductEdits] = useState<Record<string, { categoryId: string; isVarietyRice: boolean }>>({})
   const [masterNameEdits, setMasterNameEdits] = useState<Record<string, string>>({})
+  const [masterSurnameEdits, setMasterSurnameEdits] = useState<Record<string, string>>({})
+  const [recipientSurnameDraft, setRecipientSurnameDraft] = useState('')
   const [purchaseInventoryMasters, setPurchaseInventoryMasters] = useState<PurchaseInventoryMaster[]>([])
   const [purchaseInventoryDraft, setPurchaseInventoryDraft] = useState<PurchaseInventoryEdit>({ name: '', inventoryProductId: '', scrapTypeProductId: '', keywords: '' })
   const [purchaseInventoryEdits, setPurchaseInventoryEdits] = useState<Record<string, PurchaseInventoryEdit>>({})
@@ -440,6 +443,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     const loadedPurchaseInventory = (purchaseInventoryResult.data ?? []) as PurchaseInventoryMaster[]
     setMasters(loaded)
     setMasterNameEdits(Object.fromEntries(loaded.map((item) => [item.id, item.name])))
+    setMasterSurnameEdits(Object.fromEntries(loaded.filter((item) => item.value_type === 'recipient').map((item) => [item.id, item.recipient_surname ?? ''])))
     setProductEdits(Object.fromEntries(loaded.filter((item) => item.value_type === 'product').map((item) => [item.id, {
       categoryId: item.product_category_id ?? '',
       isVarietyRice: Boolean(item.is_variety_rice),
@@ -862,7 +866,11 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     const name = masterDrafts[type].trim()
     if (!name || busy) return
     setBusy(true)
-    const { error } = await supabase.rpc('flexcon_save_purchase_statement_master', {
+    const { error } = type === 'recipient' ? await supabase.rpc('flexcon_save_purchase_statement_recipient', {
+      p_worker_id: workerId,
+      p_name: name,
+      p_recipient_surname: recipientSurnameDraft.trim(),
+    }) : await supabase.rpc('flexcon_save_purchase_statement_master', {
       p_worker_id: workerId,
       p_value_id: null,
       p_value_type: type,
@@ -873,6 +881,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     setBusy(false)
     if (error) return setNotice({ type: 'error', text: error.message })
     setMasterDrafts((current) => ({ ...current, [type]: '' }))
+    if (type === 'recipient') setRecipientSurnameDraft('')
     if (type === 'product') {
       setProductCategoryId('')
       setProductIsVarietyRice(false)
@@ -887,21 +896,24 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     if (items.some((item) => !(masterNameEdits[item.id] ?? item.name).trim())) {
       return setNotice({ type: 'error', text: `${masterLabels[type]}の名称をすべて入力してください。` })
     }
+    if (type === 'recipient' && items.some((item) => !masterSurnameEdits[item.id]?.trim())) {
+      return setNotice({ type: 'error', text: '担当者の名字をすべて入力してください。' })
+    }
     setBusy(true)
-    const { error } = await supabase.rpc('flexcon_save_purchase_statement_master_group', {
-      p_worker_id: workerId,
-      p_value_type: type,
-      p_items: items.map((item, index) => {
-        const settings = productEdits[item.id] ?? { categoryId: item.product_category_id ?? '', isVarietyRice: item.is_variety_rice }
-        return {
-          id: item.id,
-          name: (masterNameEdits[item.id] ?? item.name).trim(),
-          sort_order: index + 1,
-          product_category_id: type === 'product' ? settings.categoryId || null : null,
-          is_variety_rice: type === 'product' ? settings.isVarietyRice : false,
-        }
-      }),
+    const rows = items.map((item, index) => {
+      const settings = productEdits[item.id] ?? { categoryId: item.product_category_id ?? '', isVarietyRice: item.is_variety_rice }
+      return {
+        id: item.id,
+        name: (masterNameEdits[item.id] ?? item.name).trim(),
+        ...(type === 'recipient' ? { recipient_surname: masterSurnameEdits[item.id]?.trim() } : {}),
+        sort_order: index + 1,
+        product_category_id: type === 'product' ? settings.categoryId || null : null,
+        is_variety_rice: type === 'product' ? settings.isVarietyRice : false,
+      }
     })
+    const { error } = type === 'recipient'
+      ? await supabase.rpc('flexcon_save_purchase_statement_recipient_group', { p_worker_id: workerId, p_items: rows })
+      : await supabase.rpc('flexcon_save_purchase_statement_master_group', { p_worker_id: workerId, p_value_type: type, p_items: rows })
     setBusy(false)
     if (error) return setNotice({ type: 'error', text: error.message })
     setNotice({ type: 'success', text: `${masterLabels[type]}の変更をまとめて保存しました。` })
@@ -1166,12 +1178,12 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         return <section className="section-band" key={type}>
           <div className="purchase-statement-master-heading"><h2>{masterLabels[type]}</h2></div>
           <div className="purchase-statement-master-table-wrap">
-            <table className="purchase-statement-master-table standard"><thead><tr><th>{masterFieldLabels[type]}</th><th>並び順</th><th>削除</th></tr></thead><tbody>
-              {items.map((item, index) => <tr key={item.id}><td><input value={masterNameEdits[item.id] ?? item.name} onChange={(event) => setMasterNameEdits((current) => ({ ...current, [item.id]: event.target.value }))} aria-label={`${item.name}の名称`} /></td><td><span className="master-order-buttons"><button className="icon-button" type="button" title="上へ移動" aria-label={`${item.name}を上へ移動`} onClick={() => moveMaster(item, -1)} disabled={busy || index === 0}><ChevronUp size={17} /></button><button className="icon-button" type="button" title="下へ移動" aria-label={`${item.name}を下へ移動`} onClick={() => moveMaster(item, 1)} disabled={busy || index === items.length - 1}><ChevronDown size={17} /></button></span></td><td><button className="icon-button delete-icon" type="button" title="削除" aria-label={`${item.name}を削除`} onClick={() => void deleteMaster(item)} disabled={busy}><Trash2 size={17} /></button></td></tr>)}
-              {items.length === 0 && <tr><td colSpan={3} className="empty-state">登録されていません</td></tr>}
+            <table className="purchase-statement-master-table standard"><thead><tr><th>{masterFieldLabels[type]}</th>{type === 'recipient' && <th>名字（画像照合用）</th>}<th>並び順</th><th>削除</th></tr></thead><tbody>
+              {items.map((item, index) => <tr key={item.id}><td><input value={masterNameEdits[item.id] ?? item.name} onChange={(event) => setMasterNameEdits((current) => ({ ...current, [item.id]: event.target.value }))} aria-label={`${item.name}の名称`} /></td>{type === 'recipient' && <td><input value={masterSurnameEdits[item.id] ?? ''} onChange={(event) => setMasterSurnameEdits((current) => ({ ...current, [item.id]: event.target.value }))} aria-label={`${item.name}の名字`} /></td>}<td><span className="master-order-buttons"><button className="icon-button" type="button" title="上へ移動" aria-label={`${item.name}を上へ移動`} onClick={() => moveMaster(item, -1)} disabled={busy || index === 0}><ChevronUp size={17} /></button><button className="icon-button" type="button" title="下へ移動" aria-label={`${item.name}を下へ移動`} onClick={() => moveMaster(item, 1)} disabled={busy || index === items.length - 1}><ChevronDown size={17} /></button></span></td><td><button className="icon-button delete-icon" type="button" title="削除" aria-label={`${item.name}を削除`} onClick={() => void deleteMaster(item)} disabled={busy}><Trash2 size={17} /></button></td></tr>)}
+              {items.length === 0 && <tr><td colSpan={type === 'recipient' ? 4 : 3} className="empty-state">登録されていません</td></tr>}
             </tbody></table>
           </div>
-          <div className="purchase-statement-master-footer"><form className="purchase-statement-master-add-form" onSubmit={(event) => { event.preventDefault(); void saveMaster(type) }}><input value={masterDrafts[type]} onChange={(event) => setMasterDrafts((current) => ({ ...current, [type]: event.target.value }))} placeholder={`${masterFieldLabels[type]}を入力`} aria-label={masterFieldLabels[type]} required /><button className="secondary-button" disabled={busy}><Plus size={17} />追加</button></form><button className="primary-button" type="button" onClick={() => void saveMasterGroup(type)} disabled={busy || items.length === 0}><Save size={17} />変更を保存</button></div>
+          <div className="purchase-statement-master-footer"><form className="purchase-statement-master-add-form" onSubmit={(event) => { event.preventDefault(); void saveMaster(type) }}><input value={masterDrafts[type]} onChange={(event) => setMasterDrafts((current) => ({ ...current, [type]: event.target.value }))} placeholder={`${masterFieldLabels[type]}を入力`} aria-label={masterFieldLabels[type]} required />{type === 'recipient' && <input value={recipientSurnameDraft} onChange={(event) => setRecipientSurnameDraft(event.target.value)} placeholder="名字（画像照合用）" aria-label="担当者の名字" required />}<button className="secondary-button" disabled={busy}><Plus size={17} />追加</button></form><button className="primary-button" type="button" onClick={() => void saveMasterGroup(type)} disabled={busy || items.length === 0}><Save size={17} />変更を保存</button></div>
         </section>
       })}
       <section className="section-band purchase-statement-product-master"><div className="purchase-statement-master-heading"><h2>在庫商品管理</h2></div><div className="purchase-statement-master-table-wrap product"><table className="purchase-statement-master-table product"><thead><tr><th>種別</th><th>品名</th><th>くず米</th><th>並び順</th><th>削除</th></tr></thead><tbody>{masters.filter((item) => item.value_type === 'product').map((item, index, items) => {
