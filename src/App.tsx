@@ -260,7 +260,7 @@ function App() {
             <List size={20} aria-hidden="true" /><span>仕切書一覧</span>
           </button>
           {isAdmin && <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} onClick={() => selectStatementTab('statement-master')} disabled={statementPhotoPending}>
-            <Settings2 size={20} aria-hidden="true" /><span>マスタ</span>
+            <Settings2 size={20} aria-hidden="true" /><span>マスタ管理</span>
           </button>}
         </nav>
       </>}

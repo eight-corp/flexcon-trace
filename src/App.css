@@ -551,7 +551,12 @@
   .purchase-statement-information-layout.has-preview { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .purchase-statement-preview-media img { max-height: 320px; }
 }
-.purchase-statement-master-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.purchase-statement-master-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.purchase-statement-master-tabs button { min-height: 40px; padding: 6px 14px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: #667168; font-weight: 700; white-space: nowrap; }
+.purchase-statement-master-tabs button.active { border-bottom-color: var(--green); color: var(--green-dark); }
+.purchase-statement-master-tabs button:hover:not(:disabled) { background: var(--green-soft); }
+.purchase-statement-master-tabs button:focus-visible { outline: 2px solid #2378b1; outline-offset: -2px; }
+.purchase-statement-master-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .purchase-statement-master-grid section { min-width: 0; display: grid; gap: 10px; align-content: start; }
 .purchase-statement-master-grid h2 { margin: 0; }
 .purchase-statement-master-heading { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -1433,7 +1438,8 @@ table thead th { text-align: center !important; }
   .purchase-statement-detail-screen { padding: 0; }
   .purchase-statement-detail-heading { align-items: flex-start; flex-direction: column; }
   .purchase-statement-detail-summary { grid-template-columns: 1fr; }
-  .purchase-statement-master-grid { grid-template-columns: 1fr; }
+  .purchase-statement-master-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+  .purchase-statement-master-tabs button { padding: 6px 3px; font-size: 13px; }
   .purchase-statement-product-master, .purchase-inventory-master { grid-column: auto; }
   .inventory-entry-toolbar .inventory-mode-switch { width: 100%; }
   .inventory-import-actions { width: 100%; }

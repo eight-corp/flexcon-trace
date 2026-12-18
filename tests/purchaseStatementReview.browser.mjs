@@ -594,7 +594,26 @@ try {
         p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
         p_product_category_id: index === 4 ? null : index === 3 ? laterCategory : earlierCategory, p_is_variety_rice: false,
       })
-      await selectStatementTab(admin, 'マスタ')
+      await selectStatementTab(admin, 'マスタ管理')
+      const masterTabList = admin.getByRole('tablist', { name: 'マスタ管理', exact: true })
+      const masterPanel = admin.getByRole('tabpanel')
+      const masterTabLabels = ['社員管理', '在庫商品管理', '仕入商品管理', '保管場所管理', '販売先管理', '産地']
+      await masterTabList.waitFor()
+      assert.deepEqual(await masterTabList.getByRole('tab').allTextContents(), masterTabLabels)
+      assert.equal(await masterTabList.getByRole('tab', { name: '社員管理', exact: true }).getAttribute('aria-selected'), 'true')
+      assert.deepEqual(await masterPanel.getByRole('heading').allTextContents(), ['社員管理'])
+      const employeeDraft = masterPanel.getByRole('textbox', { name: '社員名', exact: true })
+      await employeeDraft.fill('切替確認用')
+      for (const name of ['仕入商品管理', '保管場所管理', '販売先管理', '産地']) {
+        await masterTabList.getByRole('tab', { name, exact: true }).click()
+        assert.deepEqual(await masterPanel.getByRole('heading').allTextContents(), [name])
+      }
+      await masterTabList.getByRole('tab', { name: '社員管理', exact: true }).click()
+      assert.equal(await employeeDraft.inputValue(), '切替確認用')
+      await employeeDraft.clear()
+      await masterTabList.getByRole('tab', { name: '在庫商品管理', exact: true }).click()
+      assert.deepEqual(await masterPanel.getByRole('heading').allTextContents(), ['種別', '在庫商品管理'])
+      if (process.env.QA_ARTIFACTS) await admin.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-master-tabs-${width}.png`) })
       const productMaster = admin.locator('.purchase-statement-product-master')
       const sourceHandle = productMaster.getByRole('button', { name: `${orderNames[0]}をドラッグして並び替え`, exact: true })
       const targetHandle = productMaster.getByRole('button', { name: `${orderNames[4]}をドラッグして並び替え`, exact: true })
@@ -620,16 +639,29 @@ try {
       const names = async () => (await productMaster.locator('tbody tr td:nth-child(2) input').evaluateAll(inputs => inputs.map(input => input.value))).filter(name => orderNames.includes(name))
       assert.deepEqual(await names(), [...orderNames.slice(1), orderNames[0]])
       const saveProductOrder = productMaster.getByRole('button', { name: '変更を保存', exact: true })
-      await saveProductOrder.click()
+      const clickMasterControl = async control => {
+        if (width !== 390) return control.click()
+        await control.scrollIntoViewIfNeeded()
+        assert.ok(await control.evaluate(element => {
+          const bounds = element.getBoundingClientRect()
+          const x = bounds.x + bounds.width / 2
+          const y = bounds.y + bounds.height / 2
+          return element.contains(document.elementFromPoint(x, y))
+            && y >= visualViewport.offsetTop && y < visualViewport.offsetTop + visualViewport.height
+        }))
+        // Chromium's emulated mobile visual viewport can be panned separately from its layout viewport.
+        await control.press('Enter')
+      }
+      await clickMasterControl(saveProductOrder)
       await admin.getByRole('status').filter({ hasText: '変更をまとめて保存しました' }).waitFor()
       await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
       const savedNames = async () => (await db.query("select name from flexcon_purchase_statement_master_values where value_type='product' order by sort_order")).rows.map(row => row.name).filter(name => orderNames.includes(name))
       assert.deepEqual(await savedNames(), [...orderNames.slice(1), orderNames[0]])
       await productMaster.getByLabel(`${orderNames[1]}の種別`, { exact: true }).selectOption(laterCategory)
-      await productMaster.getByRole('button', { name: '五十音順で並べ替え' }).click()
+      await clickMasterControl(productMaster.getByRole('button', { name: '五十音順で並べ替え' }))
       const sortedNames = [orderNames[2], orderNames[0], orderNames[3], orderNames[1], orderNames[4]]
       assert.deepEqual(await names(), sortedNames)
-      await saveProductOrder.click()
+      await clickMasterControl(saveProductOrder)
       await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
       assert.deepEqual(await savedNames(), sortedNames)
       if (width === 1440) {
@@ -639,7 +671,8 @@ try {
           p_product_category_id: null, p_is_variety_rice: false,
         })
         await selectStatementTab(admin, '仕切書一覧')
-        await selectStatementTab(admin, 'マスタ')
+        await selectStatementTab(admin, 'マスタ管理')
+        await masterTabList.getByRole('tab', { name: '在庫商品管理', exact: true }).click()
         const lastHandle = productMaster.getByRole('button', { name: `${extraNames.at(-1)}をドラッグして並び替え`, exact: true })
         await lastHandle.waitFor()
         await sourceHandle.scrollIntoViewIfNeeded()
@@ -660,6 +693,7 @@ try {
         await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
         assert.equal((await db.query("select name from flexcon_purchase_statement_master_values where value_type='product' order by sort_order desc limit 1")).rows[0].name, orderNames[0])
       }
+      if (width === 390) await admin.evaluate(() => window.scrollTo(0, 0))
       await selectStatementTab(admin, '仕切書一覧')
       await admin.getByRole('button', { name: '100', exact: true }).click()
       await admin.getByRole('button', { name: '編集', exact: true }).click()
