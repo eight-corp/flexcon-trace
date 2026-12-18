@@ -584,9 +584,15 @@ try {
       assert.equal(await confirmedDetail.getByRole('button', { name: '削除', exact: true }).count(), 0)
       const admin = await createPage('admin')
       const orderNames = ['にんにくC2L', 'にんにくAL', 'にんにくB2L', 'あきたこまち', 'にんにくA2L']
-      for (const name of orderNames) await rpc('admin', 'flexcon_save_purchase_statement_master', {
-        p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
+      const categories = []
+      for (const name of ['か種別', 'あ種別']) categories.push(await rpc('admin', 'flexcon_save_purchase_statement_master', {
+        p_worker_id: 'admin', p_value_id: null, p_value_type: 'category', p_name: name,
         p_product_category_id: null, p_is_variety_rice: false,
+      }))
+      const [laterCategory, earlierCategory] = categories
+      for (const [index, name] of orderNames.entries()) await rpc('admin', 'flexcon_save_purchase_statement_master', {
+        p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
+        p_product_category_id: index === 4 ? null : index === 3 ? laterCategory : earlierCategory, p_is_variety_rice: false,
       })
       await selectStatementTab(admin, 'マスタ')
       const productMaster = admin.locator('.purchase-statement-product-master')
@@ -619,8 +625,9 @@ try {
       await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
       const savedNames = async () => (await db.query("select name from flexcon_purchase_statement_master_values where value_type='product' order by sort_order")).rows.map(row => row.name).filter(name => orderNames.includes(name))
       assert.deepEqual(await savedNames(), [...orderNames.slice(1), orderNames[0]])
+      await productMaster.getByLabel(`${orderNames[1]}の種別`, { exact: true }).selectOption(laterCategory)
       await productMaster.getByRole('button', { name: '五十音順で並べ替え' }).click()
-      const sortedNames = [...orderNames].sort(new Intl.Collator('ja', { numeric: true, sensitivity: 'base' }).compare)
+      const sortedNames = [orderNames[2], orderNames[0], orderNames[3], orderNames[1], orderNames[4]]
       assert.deepEqual(await names(), sortedNames)
       await saveProductOrder.click()
       await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)

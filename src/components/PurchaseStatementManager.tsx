@@ -1065,8 +1065,16 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   }
 
   const sortProducts = () => {
-    const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
-    reorderProducts(items => items.sort((left, right) => collator.compare(masterNameEdits[left.id] ?? left.name, masterNameEdits[right.id] ?? right.name)))
+    const collator = new Intl.Collator('ja', { numeric: true })
+    const categoryNames = new Map(masters.filter(item => item.value_type === 'category' && item.active).map(item => [item.id, item.name]))
+    const categoryName = (item: MasterValue) => categoryNames.get(productEdits[item.id]?.categoryId ?? item.product_category_id ?? '') ?? ''
+    reorderProducts(items => items.sort((left, right) => {
+      const leftCategory = categoryName(left)
+      const rightCategory = categoryName(right)
+      if (Boolean(leftCategory) !== Boolean(rightCategory)) return leftCategory ? -1 : 1
+      return collator.compare(leftCategory, rightCategory)
+        || collator.compare(masterNameEdits[left.id] ?? left.name, masterNameEdits[right.id] ?? right.name)
+    }))
   }
 
   const updateProductDrop = (drag: ProductDrag) => {
