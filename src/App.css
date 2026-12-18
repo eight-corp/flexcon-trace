@@ -246,10 +246,13 @@
 .shipment-form-row > span:first-child { color: #3f4a42; font-size: 14px; font-weight: 700; }
 .shipment-form-row input, .shipment-form-row select, .shipment-form-row textarea { width: 100%; min-width: 0; margin: 0; }
 .japanese-date-input { position: relative; display: inline-flex; align-items: center; width: 100%; min-width: 0; }
-.japanese-date-input > input[type="text"] { width: 100%; min-width: 0; padding-right: 34px; font-variant-numeric: tabular-nums; }
+.japanese-date-input > input[type="text"] { width: 100%; min-width: 0; padding-right: 34px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .japanese-date-picker { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 30px; display: grid; place-items: center; overflow: hidden; color: #52645a; cursor: pointer; }
 .japanese-date-picker > input[type="date"] { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; opacity: 0; cursor: pointer; }
 .japanese-date-picker:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
+@media (hover: none) and (pointer: coarse) {
+  .japanese-date-picker { left: 1px; width: auto; justify-items: end; padding-right: 6px; }
+}
 .japanese-date-error { position: absolute; top: 100%; left: 0; z-index: 5; padding: 2px 6px; border: 1px solid #efc2bd; background: #fff5f4; color: #8f2d26; font-size: 11px; white-space: nowrap; }
 .japanese-date-input > input[aria-invalid="true"] { border-color: #c7463e; background: #fff5f4; }
 .japanese-datetime-input { display: flex; flex-wrap: wrap; width: 100%; min-width: 0; gap: 5px; }

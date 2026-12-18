@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type MouseEvent } from 'react'
 import { CalendarDays } from 'lucide-react'
 import { formatDisplayDate, JAPANESE_ERAS, parseDisplayDate, type CalendarMode, type JapaneseEraName } from '../lib/japaneseEra'
 import { useCalendarMode } from '../lib/calendarMode'
@@ -16,6 +16,7 @@ type DateProps = {
 
 export function JapaneseDateInput({ value, onChange, className, disabled, required, placeholder, 'aria-label': ariaLabel, 'aria-invalid': ariaInvalid }: DateProps) {
   const { mode } = useCalendarMode()
+  const pickerRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<{ source: string; mode: CalendarMode; text: string; invalid: boolean } | null>(null)
   const text = draft?.source === value && draft.mode === mode ? draft.text : formatDisplayDate(value, mode)
   const invalid = draft?.source === value && draft.mode === mode && draft.invalid
@@ -28,9 +29,25 @@ export function JapaneseDateInput({ value, onChange, className, disabled, requir
     if (date !== value) onChange(date)
   }
 
+  const openPicker = (event: MouseEvent<HTMLInputElement>) => {
+    const picker = pickerRef.current
+    if (!picker || picker.disabled) return
+    try {
+      if (typeof picker.showPicker === 'function') {
+        picker.showPicker()
+        event.preventDefault()
+        return
+      }
+    } catch { /* The native input remains available on browsers without picker control. */ }
+    if (event.currentTarget !== picker) {
+      picker.focus({ preventScroll: true })
+      picker.click()
+    }
+  }
+
   return <span className={`japanese-date-input ${className ?? ''}`}>
-    <input type="text" value={text} placeholder={placeholder ?? (mode === 'wareki' ? '令和8年9月24日' : '2026年9月24日')} aria-label={ariaLabel} aria-invalid={invalid || ariaInvalid} aria-required={required} disabled={disabled} onChange={(event) => setDraft({ source: value, mode, text: event.target.value, invalid: false })} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
-    <span className="japanese-date-picker"><CalendarDays size={17} aria-hidden="true" /><input type="date" value={value} aria-label={`${ariaLabel ?? '日付'}をカレンダーから選択`} tabIndex={0} disabled={disabled} onChange={(event) => { setDraft(null); onChange(event.target.value) }} /></span>
+    <input type="text" value={text} placeholder={placeholder ?? (mode === 'wareki' ? '令和8年9月24日' : '2026年9月24日')} aria-label={ariaLabel} aria-invalid={invalid || ariaInvalid} aria-required={required} disabled={disabled} onClick={openPicker} onChange={(event) => setDraft({ source: value, mode, text: event.target.value, invalid: false })} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+    <span className="japanese-date-picker"><CalendarDays size={17} aria-hidden="true" /><input ref={pickerRef} type="date" value={value} aria-label={`${ariaLabel ?? '日付'}をカレンダーから選択`} tabIndex={0} disabled={disabled} onClick={openPicker} onChange={(event) => { setDraft(null); onChange(event.target.value) }} /></span>
     {invalid && <span className="japanese-date-error" role="alert">{mode === 'wareki' ? '和暦' : '西暦'}の日付を確認してください</span>}
   </span>
 }

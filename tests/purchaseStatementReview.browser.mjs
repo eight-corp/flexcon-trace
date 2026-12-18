@@ -294,6 +294,15 @@ try {
       await filterForm.getByLabel('仕切書No', { exact: true }).clear()
       const startDate = filterForm.getByLabel('開始日をカレンダーから選択', { exact: true })
       const endDate = filterForm.getByLabel('終了日をカレンダーから選択', { exact: true })
+      await startDate.evaluate(input => { input.dataset.pickerCalls = '0'; input.showPicker = () => { input.dataset.pickerCalls = String(Number(input.dataset.pickerCalls) + 1) } })
+      await startDate.scrollIntoViewIfNeeded()
+      const dateBounds = await startDate.locator('xpath=../..').boundingBox()
+      for (const x of [dateBounds.x + 5, dateBounds.x + dateBounds.width / 2, dateBounds.x + dateBounds.width - 5]) {
+        if (width === 390) await reader.touchscreen.tap(x, dateBounds.y + dateBounds.height / 2)
+        else await reader.mouse.click(x, dateBounds.y + dateBounds.height / 2)
+      }
+      assert.equal(await startDate.getAttribute('data-picker-calls'), '3')
+      await startDate.evaluate(input => { delete input.showPicker })
       await startDate.fill('2024-10-07')
       await endDate.fill('2024-10-07')
       await runSearch()
