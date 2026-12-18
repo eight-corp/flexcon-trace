@@ -57,7 +57,12 @@ try {
       await page.goto(`https://undo.test/${scenario.statements ? '?app=statements' : ''}`)
       if (!scenario.statements) await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       const navigation = page.getByRole('navigation', { name: 'メインメニュー' })
+      if (scenario.statements) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click()
       await navigation.waitFor()
+      if (scenario.statements) {
+        await page.getByRole('button', { name: 'メニューを閉じる', exact: true }).click()
+        await navigation.waitFor({ state: 'hidden' })
+      }
       const button = page.getByRole('button', { name: '直前の操作を取り消す', exact: true })
       if (scenario.actor === 'viewer') {
         assert.equal(await button.count(), 0)
@@ -78,7 +83,9 @@ try {
       const tabs = scenario.statements ? ['仕切書読込', '仕切書一覧']
         : ['入出庫管理', '検査記録', '出荷記録', '在庫', '委任状一覧', 'メモ書き', ...(scenario.actor === 'admin' ? ['マスタ'] : [])]
       for (const tab of tabs) {
+        if (scenario.statements) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click()
         await navigation.getByRole('button', { name: tab, exact: true }).click()
+        if (scenario.statements) await navigation.waitFor({ state: 'hidden' })
         await checkPosition()
         if (tab === '出荷記録') {
           await page.getByRole('tab', { name: '履歴', exact: true }).click()

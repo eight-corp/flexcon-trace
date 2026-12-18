@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, Boxes, Camera, ClipboardList, FileSignature, House, List, LogOut, NotebookPen, Settings2, Truck, Wheat } from 'lucide-react'
+import { ArrowLeft, Boxes, Camera, ClipboardList, FileSignature, House, List, LogOut, Menu, NotebookPen, Settings2, Truck, Wheat, X } from 'lucide-react'
 import { AuthorizationManager, type AuthorizationListState, type AuthorizationListScroll } from './components/AuthorizationManager'
 import { InspectionRecordManager, type InspectionRecordTarget, type InspectionSummaryState, type InspectionSummaryScroll } from './components/InspectionRecordManager'
 import { InspectionOptionManager } from './components/InspectionOptionManager'
@@ -41,6 +41,29 @@ function App() {
   const [historyVersion, setHistoryVersion] = useState(0)
   const [undoVersion, setUndoVersion] = useState(0)
   const [statementPhotoPending, setStatementPhotoPending] = useState(false)
+  const [statementMenuOpen, setStatementMenuOpen] = useState(false)
+  const statementMenuButtonRef = useRef<HTMLButtonElement>(null)
+  const statementNavigationRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!statementMenuOpen) return
+    const mobile = window.matchMedia('(max-width: 760px)')
+    const nav = statementNavigationRef.current
+    const activeButton = nav?.querySelector<HTMLButtonElement>('button[aria-current="page"]:not(:disabled)')
+      ?? nav?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    activeButton?.focus({ preventScroll: true })
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setStatementMenuOpen(false)
+      statementMenuButtonRef.current?.focus({ preventScroll: true })
+    }
+    const handleResize = () => { if (!mobile.matches) setStatementMenuOpen(false) }
+    window.addEventListener('keydown', handleEscape)
+    mobile.addEventListener('change', handleResize)
+    return () => {
+      window.removeEventListener('keydown', handleEscape)
+      mobile.removeEventListener('change', handleResize)
+    }
+  }, [statementMenuOpen])
   const [reportingPeriod, setReportingPeriod] = useState(() => {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(REPORTING_PERIOD_STORAGE_KEY) ?? 'null')
@@ -171,7 +194,15 @@ function App() {
   const isAdmin = worker.role === 'admin'
   const roleName = isAdmin ? '管理者' : canOperate ? '作業者' : '閲覧者'
   const riceNavCount = (showInventoryTabs ? 3 : 0) + (canOperate ? 3 : 0) + (isAdmin ? 1 : 0)
-  const navStyle = { '--nav-count': statementApplication ? (isAdmin ? 3 : canOperate ? 2 : 1) : Math.max(1, riceNavCount) } as CSSProperties
+  const navStyle = { '--nav-count': Math.max(1, riceNavCount) } as CSSProperties
+  const closeStatementMenu = () => {
+    setStatementMenuOpen(false)
+    statementMenuButtonRef.current?.focus({ preventScroll: true })
+  }
+  const selectStatementTab = (next: Tab) => {
+    setTab(next)
+    if (statementMenuOpen) closeStatementMenu()
+  }
   const toggleInventoryTabs = () => {
     if (showInventoryTabs && INVENTORY_TABS.includes(tab)) setTab('inspections')
     else if (!showInventoryTabs && !canOperate) setTab('inventory-history')
@@ -180,10 +211,13 @@ function App() {
 
   return (
     <ReportingPeriodContext.Provider value={statementApplication ? ALL_REPORTING_PERIOD : reportingPeriod}>
-    <div className="app-shell">
+    <div className={`app-shell${statementApplication ? ' statement-app-shell' : ''}`}>
       <div className="app-top" ref={appTopRef}>
       <header className={`app-header${statementApplication ? '' : ' rice-app-header'}`}>
         <div className="brand-lockup">
+          {statementApplication && <button ref={statementMenuButtonRef} className="statement-navigation-toggle" type="button" aria-label={statementMenuOpen ? 'メニューを閉じる' : 'メニューを開く'} aria-controls="statement-navigation" aria-expanded={statementMenuOpen} onClick={() => setStatementMenuOpen(open => !open)}>
+            {statementMenuOpen ? <X size={24} aria-hidden="true" /> : <Menu size={24} aria-hidden="true" />}
+          </button>}
           <span className="brand-mark"><Wheat size={21} aria-hidden="true" /></span>
           <div>
             <strong>{statementApplication ? '(株)エイト 仕切書読込み' : '(株)エイト 米穀検査管理'}</strong>
@@ -215,6 +249,21 @@ function App() {
       </header>
       {!statementApplication && <ReportingPeriodControl value={reportingPeriod} onChange={setReportingPeriod} />}
       </div>
+
+      {statementApplication && <>
+        <div className={`statement-navigation-backdrop${statementMenuOpen ? ' is-open' : ''}`} aria-hidden="true" onClick={closeStatementMenu} />
+        <nav ref={statementNavigationRef} id="statement-navigation" className={`statement-navigation${statementMenuOpen ? ' is-open' : ''}`} aria-label="メインメニュー">
+          {canOperate && <button type="button" className={tab === 'statement-reader' ? 'active' : ''} aria-current={tab === 'statement-reader' ? 'page' : undefined} onClick={() => selectStatementTab('statement-reader')}>
+            <Camera size={20} aria-hidden="true" /><span>仕切書読込</span>
+          </button>}
+          <button type="button" className={tab === 'statement-list' ? 'active' : ''} aria-current={tab === 'statement-list' ? 'page' : undefined} onClick={() => selectStatementTab('statement-list')} disabled={statementPhotoPending}>
+            <List size={20} aria-hidden="true" /><span>仕切書一覧</span>
+          </button>
+          {isAdmin && <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} onClick={() => selectStatementTab('statement-master')} disabled={statementPhotoPending}>
+            <Settings2 size={20} aria-hidden="true" /><span>マスタ</span>
+          </button>}
+        </nav>
+      </>}
 
       <main key={undoVersion} className={`app-main ${statementApplication || tab === 'history' || tab === 'inventory-history' || tab === 'inventory' || tab === 'authorizations' || tab === 'memos' || tab === 'inspections' ? 'app-main-wide' : ''} ${statementApplication ? 'app-main-statements' : ''} ${!statementApplication && tab === 'history' ? 'app-main-shipment-history' : ''} ${!statementApplication && tab === 'inspections' && inspectionAuthorizationId ? 'app-main-inspection-detail' : ''} ${!statementApplication && tab === 'inspections' && !inspectionAuthorizationId ? 'app-main-inspection-summary' : ''}`}>
         {!statementApplication && !canOperate && !showInventoryTabs && <p className="empty-state">入出庫・在庫メニューを表示するには、上部のスイッチをオンにしてください。</p>}
@@ -294,18 +343,7 @@ function App() {
         {!statementApplication && tab === 'master' && isAdmin && <InspectionOptionManager workerId={worker.worker_id} />}
       </main>
 
-      {(statementApplication || riceNavCount > 0) && <nav className="bottom-nav" aria-label="メインメニュー" style={navStyle}>
-        {statementApplication ? <>
-          {canOperate && <button className={tab === 'statement-reader' ? 'active' : ''} onClick={() => setTab('statement-reader')}>
-            <Camera size={22} /><span>仕切書読込</span>
-          </button>}
-          <button className={tab === 'statement-list' ? 'active' : ''} onClick={() => setTab('statement-list')} disabled={statementPhotoPending}>
-            <List size={22} /><span>仕切書一覧</span>
-          </button>
-          {isAdmin && <button className={tab === 'statement-master' ? 'active' : ''} onClick={() => setTab('statement-master')} disabled={statementPhotoPending}>
-            <Settings2 size={22} /><span>マスタ</span>
-          </button>}
-        </> : <>
+      {!statementApplication && riceNavCount > 0 && <nav className="bottom-nav" aria-label="メインメニュー" style={navStyle}>
         {showInventoryTabs && <button className={tab === 'inventory-history' ? 'active' : ''} onClick={() => setTab('inventory-history')}>
           <List size={22} /><span>入出庫管理</span>
         </button>}
@@ -327,7 +365,6 @@ function App() {
         {isAdmin && <button className={tab === 'master' ? 'active' : ''} onClick={() => setTab('master')}>
           <Settings2 size={22} /><span>マスタ</span>
         </button>}
-        </>}
       </nav>}
     </div>
     </ReportingPeriodContext.Provider>

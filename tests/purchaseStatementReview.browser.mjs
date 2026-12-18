@@ -6,6 +6,23 @@ import { purchaseStatementDatabase, applyCurrentPurchaseStatementReviewMigration
 
 const root = path.resolve('dist')
 
+async function showStatementNavigation(page) {
+  await page.locator('.statement-navigation-toggle').waitFor({ state: 'attached' })
+  const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true })
+  if (await toggle.isVisible()) await toggle.click()
+  const navigation = page.getByRole('navigation', { name: 'メインメニュー' })
+  await navigation.waitFor()
+  return navigation
+}
+
+async function selectStatementTab(page, name) {
+  const navigation = await showStatementNavigation(page)
+  await navigation.getByRole('button', { name, exact: true }).click()
+  if (await page.locator('.statement-navigation-toggle').isVisible()) {
+    await navigation.waitFor({ state: 'hidden' })
+  }
+}
+
 async function openStatementImageTab(page, link) {
   const [tab] = await Promise.all([page.context().waitForEvent('page'), link.click()])
   await tab.waitForURL(/statement-image\.html/)
@@ -102,7 +119,8 @@ try {
         const number = jobNumbers.get(job.id)
         const date = { 100: '2024-10-07', 101: '2025-10-07', 102: '2027-10-07' }[number]
         const exempt = { product_name: '免税', amount: -100 }
-        const items = Number(number) === 101 ? [exempt, ...validItems()] : Number(number) === 102 ? [exempt] : validItems()
+        const halfItem = { ...validItems()[0], quantity: 0.5, amount: 500 }
+        const items = Number(number) === 101 ? [exempt, { ...halfItem }, { ...halfItem }] : Number(number) === 102 ? [exempt] : validItems()
         await rpc('reader', 'flexcon_purchase_queue_complete', { p_job_id: job.id, p_lease_token: job.leaseToken,
           p_header: { ...validHeader(number), invoice_number: '', statement_date: date, document_recipient: 'Reader' }, p_items: items,
           p_warnings: ['元画像で数量を確認してください', 'インボイス登録番号が記載されていません。', '荷姿のみの記載のため、直上の明細から品名を引き継ぎました。'] })
@@ -235,6 +253,34 @@ try {
       const nav = await reader.locator('nav button').allTextContents()
       assert.equal(nav.indexOf('仕切書一覧'), nav.indexOf('仕切書読込') + 1)
       assert.equal(nav.includes('確認待ち'), false)
+      assert.equal(await reader.locator('.bottom-nav').count(), 0)
+      const navigation = reader.getByRole('navigation', { name: 'メインメニュー' })
+      const toggle = reader.locator('.statement-navigation-toggle')
+      if (width === 390) {
+        assert.equal(await navigation.isVisible(), false)
+        await showStatementNavigation(reader)
+        await reader.waitForFunction(() => Math.abs(document.querySelector('.statement-navigation').getBoundingClientRect().left) < 1)
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+      } else {
+        assert.equal(await toggle.isVisible(), false)
+        const navigationBox = await navigation.boundingBox()
+        const mainBox = await reader.locator('main').boundingBox()
+        assert.ok(navigationBox.x + navigationBox.width <= mainBox.x)
+      }
+      const readerTab = navigation.getByRole('button', { name: '仕切書読込', exact: true })
+      const listTab = navigation.getByRole('button', { name: '仕切書一覧', exact: true })
+      assert.equal(await readerTab.getAttribute('aria-current'), 'page')
+      assert.ok((await readerTab.boundingBox()).y < (await listTab.boundingBox()).y)
+      if (process.env.QA_ARTIFACTS) {
+        fs.mkdirSync(process.env.QA_ARTIFACTS, { recursive: true })
+        await reader.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-navigation-${width}.png`) })
+      }
+      if (width === 390) {
+        await reader.keyboard.press('Escape')
+        await navigation.waitFor({ state: 'hidden' })
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+        assert.equal(await toggle.evaluate(element => document.activeElement === element), true)
+      }
       if (process.env.QA_ARTIFACTS) {
         fs.mkdirSync(process.env.QA_ARTIFACTS, { recursive: true })
         await reader.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-reader-${width}.png`) })
@@ -257,7 +303,12 @@ try {
       await reader.locator('input[type=file]').setInputFiles(photo)
       await reader.getByRole('button', { name: '画像保存を再試行', exact: true }).waitFor()
       await reader.getByRole('alert').filter({ hasText: '原因：解析用画像を保存先に書き込めませんでした' }).waitFor()
-      assert.equal(await reader.getByRole('button', { name: '仕切書一覧', exact: true }).isEnabled(), false)
+      const pendingNavigation = await showStatementNavigation(reader)
+      assert.equal(await pendingNavigation.getByRole('button', { name: '仕切書一覧', exact: true }).isEnabled(), false)
+      if (width === 390) {
+        await reader.getByRole('button', { name: 'メニューを閉じる', exact: true }).click()
+        await pendingNavigation.waitFor({ state: 'hidden' })
+      }
       assert.equal(await reader.getByRole('button', { name: '直前の操作を取り消す', exact: true }).isEnabled(), false)
       assert.equal(await reader.getByRole('status').filter({ hasText: '読み取り成功。' }).count(), 0)
       assert.equal(enqueueAttempts.length, 5)
@@ -292,7 +343,7 @@ try {
       const readerQueue = reader.getByRole('region', { name: '画像解析の待ち行列' })
       await readerQueue.getByText('待ち行列に画像はありません').waitFor()
       assert.equal(await readerQueue.locator('tr[data-status]').count(), 0)
-      await reader.getByRole('button', { name: '仕切書一覧', exact: true }).click()
+      await selectStatementTab(reader, '仕切書一覧')
       const combinedTable = reader.locator('.purchase-statement-overview')
       const pendingRow = (number) => combinedTable.locator('tbody').filter({ has: reader.getByRole('button', { name: number, exact: true }) })
       await pendingRow('100').waitFor()
@@ -301,10 +352,22 @@ try {
       assert.equal(await pendingRow('LEGACY').locator('td').first().textContent(), '')
       assert.equal(await combinedTable.getByText('免税', { exact: true }).count(), 0)
       assert.equal(await pendingRow('LEGACY').locator('tr').count(), 1)
-      assert.equal(await pendingRow('101').locator('tr').count(), 1)
+      assert.equal(await pendingRow('101').locator('tr').count(), 2)
       assert.equal(await pendingRow('101').locator('td').nth(2).textContent(), '令和8年産 青森 青天のへきれき')
       assert.equal(await pendingRow('102').locator('td').nth(2).textContent(), '')
-      assert.equal(await reader.locator('.purchase-statement-list-count').textContent(), '4仕切書・3明細')
+      assert.equal(await reader.locator('.purchase-statement-list-count').textContent(), '4仕切書・4明細')
+      const rowLayout = await combinedTable.evaluate(table => {
+        const groups = Array.from(table.tBodies, body => Array.from(body.rows, row => row.getBoundingClientRect()))
+        return {
+          rowHeights: groups.flatMap(rows => rows.map(row => row.height)),
+          innerGaps: groups.flatMap(rows => rows.slice(1).map((row, index) => row.top - rows[index].bottom)),
+          groupGaps: groups.slice(1).map((rows, index) => rows[0].top - groups[index].at(-1).bottom),
+        }
+      })
+      assert.ok(rowLayout.rowHeights.every(height => height <= 23), JSON.stringify(rowLayout))
+      assert.ok(rowLayout.innerGaps.every(gap => gap === 0), JSON.stringify(rowLayout))
+      assert.ok(rowLayout.groupGaps.every(gap => gap >= 6), JSON.stringify(rowLayout))
+      if (process.env.QA_ARTIFACTS) await reader.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-list-${width}.png`) })
       await pendingRow('LEGACY').locator('td').nth(2).click()
       await reader.getByText('免税', { exact: true }).waitFor()
       await reader.getByRole('button', { name: '一覧に戻る' }).click()
@@ -414,7 +477,7 @@ try {
       assert.equal(Number(savedDraft.items[2].amount), -50)
 
       const reviewer = await createPage('reviewer')
-      await reviewer.getByRole('button', { name: '仕切書一覧', exact: true }).click()
+      await selectStatementTab(reviewer, '仕切書一覧')
       const row = reviewer.locator('.purchase-statement-pending-rows').filter({ has: reviewer.getByRole('button', { name: '100', exact: true }) })
       await row.locator('.purchase-statement-date-warning').waitFor()
       assert.equal(await reviewer.locator('.purchase-statement-pending-rows .purchase-statement-date-warning').count(), 1)
@@ -519,7 +582,7 @@ try {
       assert.equal(await confirmedDetail.getByRole('button', { name: '編集', exact: true }).count(), 0)
       assert.equal(await confirmedDetail.getByRole('button', { name: '削除', exact: true }).count(), 0)
       const admin = await createPage('admin')
-      await admin.getByRole('button', { name: '仕切書一覧', exact: true }).click()
+      await selectStatementTab(admin, '仕切書一覧')
       await admin.getByRole('button', { name: '100', exact: true }).click()
       await admin.getByRole('button', { name: '編集', exact: true }).click()
       const confirmedEditor = admin.getByRole('region', { name: '仕切書を編集', exact: true })
@@ -543,7 +606,7 @@ try {
       assert.equal(Number((await db.query('select total_amount from flexcon_purchase_statements where id=$1', [result.id])).rows[0].total_amount), 2550)
       assert.equal((await db.query('select count(*)::int as n from flexcon_purchase_statements')).rows[0].n, 2)
       const viewer = await createPage('viewer')
-      await viewer.getByRole('button', { name: '仕切書一覧', exact: true }).click()
+      await selectStatementTab(viewer, '仕切書一覧')
       await viewer.getByRole('button', { name: '100', exact: true }).click()
       const viewerConfirmed = viewer.getByRole('region', { name: '仕切書の詳細', exact: true })
       assert.equal(await viewerConfirmed.getByRole('button', { name: '編集', exact: true }).count(), 0)
