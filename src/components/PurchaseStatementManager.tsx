@@ -332,6 +332,9 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [viewingImageUrl, setViewingImageUrl] = useState('')
   const [imageDisplayFailed, setImageDisplayFailed] = useState(false)
+  const [dockedImageOpen, setDockedImageOpen] = useState(false)
+  const [imageLoading, setImageLoading] = useState(false)
+  const imageRequest = useRef(0)
   const imageDialogRef = useRef<HTMLDialogElement>(null)
   const imageTriggerRef = useRef<HTMLButtonElement | null>(null)
   const statementsRequest = useRef(0)
@@ -339,8 +342,11 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const captureRequest = useRef(0)
 
   const closeImage = useCallback((restoreFocus = true) => {
+    imageRequest.current += 1
     setViewingImageUrl('')
     setImageDisplayFailed(false)
+    setDockedImageOpen(false)
+    setImageLoading(false)
     if (restoreFocus) imageTriggerRef.current?.focus({ preventScroll: true })
     imageTriggerRef.current = null
   }, [])
@@ -720,20 +726,29 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     await persistStatement(editor.id)
   }
 
-  const openStatementImage = async (statement: StoredStatement) => {
-    if (!statement.image_path || busy) return
-    setBusy(true)
+  const openStatementImage = async (statement: StoredStatement, docked = false) => {
+    if (!statement.image_path || busy || imageLoading) return
+    const request = ++imageRequest.current
+    setDockedImageOpen(docked)
+    setImageDisplayFailed(false)
+    setImageLoading(true)
     setNotice(null)
     const { data, error } = await supabase.functions.invoke('purchase-statement-image', { body: { action: 'signed-url', statementId: statement.id } })
-    setBusy(false)
+    if (request !== imageRequest.current) return
+    setImageLoading(false)
     if (error) {
+      if (docked) setImageDisplayFailed(true)
       let message = error.message
       const context = (error as { context?: Response }).context
       if (context) try { message = ((await context.clone().json()) as { error?: string }).error ?? message } catch {}
+      if (request !== imageRequest.current) return
       return setNotice({ type: 'error', text: message })
     }
     const signedUrl = (data as { signedUrl?: string } | null)?.signedUrl
-    if (!signedUrl) return setNotice({ type: 'error', text: '仕切書画像を開けませんでした。' })
+    if (!signedUrl) {
+      if (docked) setImageDisplayFailed(true)
+      return setNotice({ type: 'error', text: '仕切書画像を開けませんでした。' })
+    }
     setViewingImageUrl(signedUrl)
   }
 
@@ -743,6 +758,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     setNotice(null)
     if (!canOperate) return
     editStatement(statement)
+    if (statement.image_path && window.matchMedia('(min-width: 1000px) and (pointer: fine)').matches) void openStatementImage(statement, true)
   }
 
   const deleteStatement = async (statement: StoredStatement) => {
@@ -923,8 +939,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const statementImageButton = (statement: StoredStatement, label = '画像を表示') => (
     <button className="secondary-button" type="button" onClick={(event) => {
       imageTriggerRef.current = event.currentTarget
-      void openStatementImage(statement)
-    }} disabled={busy}><FileImage size={17} />{label}</button>
+      void openStatementImage(statement, floatingImage && window.matchMedia('(min-width: 1000px) and (pointer: fine)').matches)
+    }} disabled={busy || imageLoading || (floatingImage && dockedImageOpen)}><FileImage size={17} />{label}</button>
   )
   const editorForm = editor && <form className="purchase-statement-editor" noValidate onSubmit={(event) => {
     event.preventDefault()
@@ -992,7 +1008,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const statementDetail = selectedStatement && <section className="purchase-statement-detail-screen">
     {selectedStatement.pending && <div className="notice warning" role="status">{selectedStatement.created_by_worker_id === workerId ? '読取者本人は確認できません。別の担当者に確認を依頼してください。' : '確認待ち'}</div>}
     {selectedStatement.pending && <p className="purchase-statement-reader-info">読取者：{selectedStatement.created_by_worker_name}　読取日時：{new Date(selectedStatement.created_at).toLocaleString('ja-JP')}</p>}
-    <div className="purchase-statement-detail-heading"><button className="secondary-button" type="button" onClick={() => setSelectedStatement(null)}><ArrowLeft size={18} />一覧に戻る</button><div><h2>仕切書№ {selectedStatement.document_number}</h2><p>{renderStatementDate(selectedStatement)}　{selectedStatement.issuer || '仕入先未入力'}</p></div>{selectedStatement.pending && selectedStatement.image_path && statementImageButton(selectedStatement)}</div>
+    <div className="purchase-statement-detail-heading"><button className="secondary-button" type="button" onClick={() => { closeImage(false); setSelectedStatement(null) }}><ArrowLeft size={18} />一覧に戻る</button><div><h2>仕切書№ {selectedStatement.document_number}</h2><p>{renderStatementDate(selectedStatement)}　{selectedStatement.issuer || '仕入先未入力'}</p></div>{selectedStatement.pending && selectedStatement.image_path && statementImageButton(selectedStatement)}</div>
     <dl className="purchase-statement-detail-summary"><div><dt>日付</dt><dd>{renderStatementDate(selectedStatement)}</dd></div><div><dt>担当者</dt><dd>{selectedStatement.recipient || '―'}</dd></div><div><dt>仕入先</dt><dd>{selectedStatement.issuer || '―'}</dd></div><div><dt>保管先倉庫</dt><dd>{selectedStatement.storage_location_name || masters.find((location) => location.id === selectedStatement.storage_location_id)?.name || '―'}</dd></div><div><dt>支払方法</dt><dd>{paymentMethodLabel(selectedStatement.payment_method)}</dd></div><div><dt>消費税区分</dt><dd>{taxTreatmentLabel(selectedStatement.tax_treatment)}</dd></div><div><dt>税率</dt><dd>{selectedStatement.tax_rate == null ? '―' : `${selectedStatement.tax_rate}%`}</dd></div><div><dt>消費税額</dt><dd>{formatMoney(selectedStatement.tax_amount) || '―'}</dd></div><div><dt>金額（税込）</dt><dd>{formatMoney(selectedStatement.total_amount) || '―'}</dd></div><div><dt>登録番号</dt><dd>{selectedStatement.invoice_number || '―'}</dd></div></dl>
     <div className="purchase-statement-table-wrap"><table><thead><tr><th>産年</th><th>産地</th><th>品名</th><th>荷姿</th><th>数量</th><th>単価</th><th>金額</th></tr></thead><tbody>{selectedStatement.items.map((item) => <tr key={item.id}><td>{formatJapaneseCropYear(item.crop_year)}</td><td>{item.origin}</td><td>{item.product_name}</td><td>{item.package_type}</td><td>{item.quantity == null ? '' : Number(item.quantity).toLocaleString('ja-JP')}{item.unit}</td><td>{formatMoney(item.unit_price)}</td><td>{formatMoney(item.amount)}</td></tr>)}</tbody></table></div>
     <div className="purchase-statement-detail-actions">{!selectedStatement.pending && selectedStatement.image_path && statementImageButton(selectedStatement, '元画像を表示')}{canOperate && <button className="secondary-button" type="button" onClick={() => selectedStatement.pending ? openPendingStatement(selectedStatement) : editStatement(selectedStatement)} disabled={busy}><Pencil size={17} />{selectedStatement.pending ? '確認・修正' : '編集'}</button>}{canDeleteStatement(selectedStatement) && <button className="danger-button" type="button" onClick={() => void deleteStatement(selectedStatement)} disabled={busy}><Trash2 size={17} />削除</button>}</div>
@@ -1046,8 +1062,8 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         </table></div>
         {!loadingStatements && displayedStatements.length === 0 && <div className="empty-state">{mode === 'pending' ? '確認待ちの仕切書はありません' : '登録された仕切書はありません'}</div>}
       </>}
-      {editor && <div className="modal-backdrop purchase-statement-edit-backdrop" role="presentation"><section className="registration-modal purchase-statement-edit-modal" role="dialog" aria-modal="true" aria-label={editor.pending ? '仕切書を確認' : '仕切書を編集'}>{editorForm}
-        {floatingImage && viewingImageUrl && <PurchaseStatementFloatingImage url={viewingImageUrl} failed={imageDisplayFailed} onError={() => setImageDisplayFailed(true)} onClose={closeImage} />}
+      {editor && <div className="modal-backdrop purchase-statement-edit-backdrop" role="presentation"><section className={`registration-modal purchase-statement-edit-modal${dockedImageOpen ? ' purchase-statement-edit-split' : ''}`} role="dialog" aria-modal="true" aria-label={editor.pending ? '仕切書を確認' : '仕切書を編集'}>{editorForm}
+        {floatingImage && (viewingImageUrl || dockedImageOpen) && <PurchaseStatementFloatingImage url={viewingImageUrl} docked={dockedImageOpen} failed={imageDisplayFailed} onError={() => setImageDisplayFailed(true)} onClose={closeImage} />}
       </section></div>}
     </>}
     {mode === 'master' && isAdmin && <div className="purchase-statement-master-grid">

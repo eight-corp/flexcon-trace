@@ -97,8 +97,8 @@ export function PurchaseStatementImageViewer({ url, onError }: { url: string; on
   </>
 }
 
-export function PurchaseStatementFloatingImage({ url, failed, onError, onClose }: {
-  url: string; failed: boolean; onError: () => void; onClose: () => void
+export function PurchaseStatementFloatingImage({ url, docked, failed, onError, onClose }: {
+  url: string; docked: boolean; failed: boolean; onError: () => void; onClose: () => void
 }) {
   const panelRef = useRef<HTMLElement>(null)
   const handleRef = useRef<HTMLButtonElement>(null)
@@ -121,19 +121,20 @@ export function PurchaseStatementFloatingImage({ url, failed, onError, onClose }
 
   useLayoutEffect(() => {
     const keepVisible = () => {
+      if (panelRef.current?.classList.contains('purchase-statement-image-docked')) return
       const panel = panelRef.current?.getBoundingClientRect()
       if (panel) moveTo(panel.left, panel.top)
     }
     window.addEventListener('resize', keepVisible)
     window.visualViewport?.addEventListener('resize', keepVisible)
     window.visualViewport?.addEventListener('scroll', keepVisible)
-    handleRef.current?.focus({ preventScroll: true })
+    if (!docked) handleRef.current?.focus({ preventScroll: true })
     return () => {
       window.removeEventListener('resize', keepVisible)
       window.visualViewport?.removeEventListener('resize', keepVisible)
       window.visualViewport?.removeEventListener('scroll', keepVisible)
     }
-  }, [])
+  }, [docked])
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
@@ -143,7 +144,7 @@ export function PurchaseStatementFloatingImage({ url, failed, onError, onClose }
     return () => window.removeEventListener('keydown', escape)
   }, [onClose])
 
-  return <section ref={panelRef} className="registration-modal purchase-statement-image-modal purchase-statement-floating-image" role="dialog" aria-label="保存した仕切書画像" aria-modal="false"
+  return <section ref={panelRef} className={`registration-modal purchase-statement-image-modal purchase-statement-floating-image${docked && !position ? ' purchase-statement-image-docked' : ''}`} role="dialog" aria-label="保存した仕切書画像" aria-modal="false"
     style={position ? { left: position.x, top: position.y, right: 'auto' } : undefined}>
     <div className="modal-header">
       <h2><button ref={handleRef} className="purchase-statement-image-move" type="button" aria-label="画像ウィンドウを移動" title="ドラッグまたは矢印キーで移動"
@@ -167,9 +168,10 @@ export function PurchaseStatementFloatingImage({ url, failed, onError, onClose }
           event.preventDefault()
           moveTo(panel.left + shift.x, panel.top + shift.y)
         }}><Move size={17} aria-hidden="true" />保存した仕切書画像</button></h2>
+      {docked && position && <button className="secondary-button" type="button" onClick={() => setPosition(null)}>右側に戻す</button>}
       <button className="secondary-button" type="button" aria-label="画像を閉じる" onClick={onClose}><X size={18} />閉じる</button>
     </div>
     {failed ? <div className="notice error" role="alert">画像を表示できませんでした。閉じてから「画像を表示」をもう一度押してください。</div>
-      : <PurchaseStatementImageViewer key={url} url={url} onError={onError} />}
+      : url ? <PurchaseStatementImageViewer key={url} url={url} onError={onError} /> : <div className="empty-state" role="status">画像を読み込んでいます...</div>}
   </section>
 }

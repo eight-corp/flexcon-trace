@@ -369,6 +369,13 @@
 }
 .purchase-statement-edit-modal { width: min(96vw, 1220px); max-height: calc(var(--visual-viewport-height, 100dvh) - 28px); padding: 10px; }
 .purchase-statement-edit-modal .purchase-statement-editor { width: 100%; min-width: 0; border: 0; box-shadow: none; }
+@media (min-width: 1000px) and (pointer: fine) {
+  .registration-modal.purchase-statement-edit-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; width: min(98vw, 1800px); height: calc(var(--visual-viewport-height, 100dvh) - 36px); max-height: calc(var(--visual-viewport-height, 100dvh) - 36px); overflow: hidden; padding: 10px; scrollbar-gutter: auto; }
+  .purchase-statement-edit-split .purchase-statement-editor { height: 100%; min-height: 0; overflow: auto; align-content: start; padding: 10px; }
+  .purchase-statement-edit-split .purchase-statement-common, .purchase-statement-edit-split .purchase-statement-details { min-width: 0; }
+  .purchase-statement-edit-split .purchase-statement-common-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .registration-modal.purchase-statement-image-docked { --statement-image-area-height: max(76px, calc(var(--visual-viewport-height, 100dvh) - 145px)); position: static; width: 100%; min-width: 0; max-height: 100%; align-self: start; box-shadow: none; }
+}
 .purchase-statement-master-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .purchase-statement-master-grid section { min-width: 0; display: grid; gap: 10px; align-content: start; }
 .purchase-statement-master-grid h2 { margin: 0; }
