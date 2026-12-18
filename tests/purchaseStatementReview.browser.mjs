@@ -170,8 +170,9 @@ try {
       assert.equal(await reader.getByRole('button', { name: '撮影・画像を選択', exact: true }).isEnabled(), true)
       imageUrl = await reader.evaluate(() => {
         const canvas = document.createElement('canvas')
-        canvas.width = 720; canvas.height = 300
+        canvas.width = 3600; canvas.height = 1500
         const ctx = canvas.getContext('2d')
+        ctx.scale(5, 5)
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 720, 300)
         ctx.fillStyle = '#222'; ctx.font = '28px sans-serif'
         ctx.fillText('TEST STATEMENT 100', 40, 70)
@@ -189,6 +190,17 @@ try {
       await reader.getByRole('status').filter({ hasText: '画像を保存し、解析待ちに追加しました。' }).waitFor()
       assert.equal(enqueueAttempts.length, 3)
       assert.deepEqual(enqueueAttempts[1], enqueueAttempts[2])
+      const imageDimensions = await reader.evaluate(async input => {
+        const decode = async value => {
+          const image = new Image()
+          image.src = `data:image/jpeg;base64,${value}`
+          await image.decode()
+          return [image.naturalWidth, image.naturalHeight]
+        }
+        return { full: await decode(input.imageBase64), recipient: await decode(input.recipientRegionBase64) }
+      }, enqueueAttempts[1].image)
+      assert.deepEqual(imageDimensions.full, [3200, 1333])
+      assert.equal(imageDimensions.recipient[0], 2000)
       assert.equal(await reader.getByText('今回の受付：1件', { exact: true }).count(), 1)
       assert.equal(await reader.locator('.purchase-statement-editor').count(), 0)
       assert.equal((await db.query('select count(*)::int as n from flexcon_purchase_statements')).rows[0].n, 1)

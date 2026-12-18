@@ -246,8 +246,28 @@ function importedTotalMismatch(editor: Editor) {
   return Math.abs(total - expected) >= 0.5
 }
 
-async function canvasJpegBase64(canvas: HTMLCanvasElement, quality: number) {
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((result) => result ? resolve(result) : reject(new Error('撮影画像を変換できませんでした。')), 'image/jpeg', quality))
+async function canvasJpegBase64(canvas: HTMLCanvasElement, quality: number, maximumBase64Length: number) {
+  const maximumBytes = Math.floor(maximumBase64Length / 4) * 3
+  const encode = (image: HTMLCanvasElement, jpegQuality: number) => new Promise<Blob>((resolve, reject) => image.toBlob((result) => result ? resolve(result) : reject(new Error('撮影画像を変換できませんでした。')), 'image/jpeg', jpegQuality))
+  let image = canvas
+  let blob = await encode(image, quality)
+  // Preserve the resolution and high JPEG quality whenever the upload size permits it.
+  for (const lowerQuality of [0.92, 0.88, 0.84]) {
+    if (blob.size <= maximumBytes) break
+    if (lowerQuality < quality) blob = await encode(image, lowerQuality)
+  }
+  while (blob.size > maximumBytes) {
+    const scale = Math.min(0.9, Math.sqrt(maximumBytes / blob.size) * 0.96)
+    const smaller = document.createElement('canvas')
+    smaller.width = Math.max(1, Math.floor(image.width * scale))
+    smaller.height = Math.max(1, Math.floor(image.height * scale))
+    const context = smaller.getContext('2d')
+    if (!context) throw new Error('撮影画像を処理できませんでした。')
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(image, 0, 0, smaller.width, smaller.height)
+    image = smaller
+    blob = await encode(image, 0.9)
+  }
   const bytes = new Uint8Array(await blob.arrayBuffer())
   let binary = ''
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
@@ -263,22 +283,25 @@ async function resizePhoto(file: File) {
       image.onerror = () => reject(new Error('選択したファイルを画像として開けません。撮影し直すか、別の画像を選んでください。'))
       image.src = objectUrl
     })
-    const maxDimension = 1800
+    const maxDimension = 3200
     const scale = Math.min(1, maxDimension / Math.max(source.naturalWidth, source.naturalHeight))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(source.naturalWidth * scale))
     canvas.height = Math.max(1, Math.round(source.naturalHeight * scale))
     const context = canvas.getContext('2d')
     if (!context) throw new Error('撮影画像を処理できませんでした。')
+    context.imageSmoothingQuality = 'high'
     context.drawImage(source, 0, 0, canvas.width, canvas.height)
-    const imageBase64 = await canvasJpegBase64(canvas, 0.9)
+    const imageBase64 = await canvasJpegBase64(canvas, 0.96, 8_000_000)
+    canvas.width = 1
+    canvas.height = 1
 
-    const cropRegion = async (x: number, y: number, width: number, height: number, targetWidth: number, filter = 'none') => {
-      const cropX = Math.round(canvas.width * x)
-      const cropY = Math.round(canvas.height * y)
-      const cropWidth = Math.max(1, Math.min(canvas.width - cropX, Math.round(canvas.width * width)))
-      const cropHeight = Math.max(1, Math.min(canvas.height - cropY, Math.round(canvas.height * height)))
-      const cropScale = Math.min(2.5, targetWidth / cropWidth)
+    const cropRegion = async (x: number, y: number, width: number, height: number, targetWidth: number, maximumBase64Length: number, filter = 'none') => {
+      const cropX = Math.min(source.naturalWidth - 1, Math.round(source.naturalWidth * x))
+      const cropY = Math.min(source.naturalHeight - 1, Math.round(source.naturalHeight * y))
+      const cropWidth = Math.max(1, Math.min(source.naturalWidth - cropX, Math.round(source.naturalWidth * width)))
+      const cropHeight = Math.max(1, Math.min(source.naturalHeight - cropY, Math.round(source.naturalHeight * height)))
+      const cropScale = Math.min(2.5, targetWidth / cropWidth, 3200 / Math.max(cropWidth, cropHeight))
       const regionCanvas = document.createElement('canvas')
       regionCanvas.width = Math.max(1, Math.round(cropWidth * cropScale))
       regionCanvas.height = Math.max(1, Math.round(cropHeight * cropScale))
@@ -287,17 +310,23 @@ async function resizePhoto(file: File) {
       regionContext.imageSmoothingEnabled = true
       regionContext.imageSmoothingQuality = 'high'
       regionContext.filter = filter
-      regionContext.drawImage(canvas, cropX, cropY, cropWidth, cropHeight, 0, 0, regionCanvas.width, regionCanvas.height)
-      return canvasJpegBase64(regionCanvas, 0.94)
+      regionContext.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, regionCanvas.width, regionCanvas.height)
+      try {
+        return await canvasJpegBase64(regionCanvas, 0.96, maximumBase64Length)
+      } finally {
+        regionCanvas.width = 1
+        regionCanvas.height = 1
+      }
     }
 
-    const [headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64] = await Promise.all([
-      cropRegion(0.45, 0.02, 0.53, 0.27, 1400),
-      cropRegion(0.6, 0.27, 0.38, 0.16, 1200, 'grayscale(1) contrast(1.5)'),
-      cropRegion(0.02, 0.7, 0.58, 0.22, 1000),
-      cropRegion(0.05, 0.3, 0.9, 0.43, 1500),
+    const [headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64] = await Promise.all([
+      cropRegion(0.45, 0.02, 0.53, 0.27, 1600, 1_700_000),
+      cropRegion(0.6, 0.27, 0.38, 0.16, 1400, 1_400_000, 'grayscale(1) contrast(1.5)'),
+      cropRegion(0.02, 0.7, 0.58, 0.22, 1200, 1_400_000),
+      cropRegion(0.05, 0.3, 0.9, 0.43, 2200, 3_000_000),
+      cropRegion(0, 0.02, 0.83, 0.37, 2000, 2_000_000),
     ])
-    return { imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, mimeType: 'image/jpeg' }
+    return { imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, mimeType: 'image/jpeg' }
   } finally {
     URL.revokeObjectURL(objectUrl)
   }

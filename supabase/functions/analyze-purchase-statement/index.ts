@@ -155,6 +155,7 @@ async function generateStatement(
   taxRegionBase64: string,
   paymentRegionBase64: string,
   detailRegionBase64: string,
+  recipientRegionBase64: string,
   productMasterNames: string[],
   originMasterNames: string[],
 ) {
@@ -189,6 +190,10 @@ async function generateStatement(
             ...(detailRegionBase64 ? [
               { text: '同じ画像の明細表を拡大した補助画像。品名、数量、単価、金額はこの画像を優先し、筆跡を一文字ずつ確認する:' },
               { inlineData: { mimeType, data: detailRegionBase64 } },
+            ] : []),
+            ...(recipientRegionBase64 ? [
+              { text: '同じ原画像の左上を拡大した担当者欄の補助画像。印刷された「担当者」の直後から「様」の直前まで、手書きの名字を最後の一文字まで確認する。文字数を仮定せず、途中で省略しない。欄が見切れていたら全体画像で補う:' },
+              { inlineData: { mimeType, data: recipientRegionBase64 } },
             ] : []),
           ] }],
           generationConfig: {
@@ -430,7 +435,7 @@ const prompt = `
 共通項目:
 - statement_date: 仕入日は表の上、タイトルと右上のNo.の間に記入された「年・月・日」欄から読み、YYYY-MM-DD形式で返す。令和・平成などの和暦は対応する西暦へ正確に変換する。明細の品名欄の産年は仕入日に使わない。見えなければ空文字。
 - document_number: 右上の「No.」「№」に続く仕切書番号。登録番号とは別の欄。見えなければ空文字。
-- document_recipient: 全体画像の左上、宛先の会社名に続く印刷文字「担当者」と「様」の間に書かれた担当者の名字だけを読む。名やフルネームは推測しない。「担当者」「様」と会社名は含めない。右上の仕入先名を補わない。名字の一部でも判読できなければ空文字にし、名字をwarningsに書かない。
+- document_recipient: 全体画像の左上、宛先の会社名に続く印刷文字「担当者」と「様」の間に書かれた担当者の名字だけを読む。担当者欄の拡大画像が見える場合は優先し、「様」の直前まで一文字ずつ確認する。名字を一文字でも省略せず、文字数を仮定しない。名やフルネームは推測しない。「担当者」「様」と会社名は含めない。右上の仕入先名を補わない。名字の一部でも判読できなければ空文字にし、名字をwarningsに書かない。
 - document_addressee: 仕入先との照合用に、全体画像の左上に印刷された宛先の会社名だけを返す。担当者名と右上の仕入先は含めない。確認できなければ空文字。
 - issuer: 仕入先は右上の「No.」「№」などの伝票番号の下、「登録番号」の印刷文字とTで始まる番号の上にある、下線に沿った手書きの横一行。欄名の印刷がない用紙でも、この行の会社名または氏名だけを一文字ずつ確認する。左上の宛先や担当者、欄外の社名や印影、登録番号の文字や数字は含めない。氏名の一部しか判読できないときは似た名前で補わず、空文字にしてwarningsに仕入先の原本確認を記載する。
 - payment_method: 仕切書の左下に印刷された「（現金払い・振込払い）」の二択を確認する。どちらの語の周りに手書きの筆跡が回り込んでいるか見比べる。丸の形は問わない。いびつな楕円、角張った囲み、途切れた線、文字に重なる線、下線から回り込む線でも、片方を囲んでいると判断できれば選択する。現金払いならcash、振込払いならtransfer。印刷の括弧、税抜・税込の印、囲みを伴わない単なる下線は対象外。両方・印なし・判別不能なら空文字にしてwarningsへ確認事項を追加する。
@@ -458,7 +463,7 @@ const prompt = `
 明細ごとに数量×単価と金額を照合する。消費税額・税込合計金額は画像の記載値をそのまま返し、税額や合計の計算・不一致の判定はシステムで実施するためwarningsに記載しない。明細ごとの不一致、読めない文字、確信の低い箇所は作り足さず、warningsへ日本語で記載する。
 `
 
-export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
+export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; recipientRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
 
 export async function analyzePurchaseStatement(body: AnalysisInput, trace: AnalysisTrace = { attemptId: crypto.randomUUID() }) {
     validateAnalysisInput(body)
@@ -469,6 +474,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     const taxRegionBase64 = body.taxRegionBase64 ?? ''
     const paymentRegionBase64 = body.paymentRegionBase64 ?? ''
     const detailRegionBase64 = body.detailRegionBase64 ?? ''
+    const recipientRegionBase64 = body.recipientRegionBase64 ?? ''
     const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string').map(name => name.trim()).filter(Boolean).slice(0, 100) : []
     const productMasterNames = names(body.productMasterNames)
     const originMasterNames = names(body.originMasterNames)
@@ -477,7 +483,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     const fallbackModel = Deno.env.get('GEMINI_FALLBACK_MODEL') || 'gemini-3.7-flash'
     const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))]
     const [statementResult, taxResult] = await Promise.allSettled([
-      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, productMasterNames, originMasterNames),
+      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, productMasterNames, originMasterNames),
       classifyTaxTreatment(trace, models.at(-1) ?? models[0], geminiApiKey, mimeType, taxRegionBase64),
     ])
     if (statementResult.status === 'rejected') throw statementResult.reason
@@ -518,7 +524,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
 export function validateAnalysisInput(body: AnalysisInput) {
   if (!body || typeof body !== 'object' || !body.imageBase64) throw new StatementReadError('missing_image')
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(body.mimeType ?? '')) throw new StatementReadError('invalid_format')
-  for (const [key, maximum] of Object.entries({ imageBase64: 12_000_000, headerRegionBase64: 4_000_000, taxRegionBase64: 4_000_000, paymentRegionBase64: 4_000_000, detailRegionBase64: 6_000_000 })) {
+  for (const [key, maximum] of Object.entries({ imageBase64: 12_000_000, headerRegionBase64: 4_000_000, taxRegionBase64: 4_000_000, paymentRegionBase64: 4_000_000, detailRegionBase64: 6_000_000, recipientRegionBase64: 4_000_000 })) {
     const value = body[key as keyof AnalysisInput] ?? ''
     if (typeof value !== 'string') throw new StatementReadError('invalid_image')
     if (value.length > maximum) throw new StatementReadError('image_too_large')

@@ -111,7 +111,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const invoke = (body, actor = 'reader', workerSecret = '') => handler(new Request('https://edge.test', { method: 'POST',
       headers: workerSecret ? { 'x-queue-secret': workerSecret } : { apikey: 'test', authorization: 'Bearer test', 'x-business-session': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
     const id = crypto.randomUUID()
-    const enqueue = { action: 'enqueue', jobId: id, image: { imageBase64: '/9j/', mimeType: 'image/jpeg', headerRegionBase64: '/9j/', taxRegionBase64: '/9j/', detailRegionBase64: '/9j/', productMasterNames: ['青天のへきれき'], originMasterNames: ['青森'] } }
+    const enqueue = { action: 'enqueue', jobId: id, image: { imageBase64: '/9j/', mimeType: 'image/jpeg', headerRegionBase64: '/9j/', taxRegionBase64: '/9j/', detailRegionBase64: '/9j/', recipientRegionBase64: '/9j/AA==', productMasterNames: ['青天のへきれき'], originMasterNames: ['青森'] } }
     const denied = await invoke(enqueue, 'viewer')
     assert.equal(denied.status, 400)
     assert.equal((await denied.json()).reason, 'access_denied')
@@ -155,6 +155,9 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     for (const rule of ['数量列', '仕入先', '欄名の印刷がない', '荷姿は出力しない', '品名マスタ候補', '青天のへきれき', '訂正後の数字', '角張った囲み', '和暦',
       '「担当者」と「様」の間', '名字だけを読む', '明細表の下、「消費税額等」', '直前の品名の共通部分']) assert.ok(prompt.text.includes(rule))
     assert.match(headerPrompt.text, /No\..*の下.*登録番号.*の上/)
+    const recipientPart = statementRequest.contents[0].parts.findIndex(part => part.text?.includes('左上を拡大した担当者欄'))
+    assert.ok(recipientPart >= 0)
+    assert.equal(statementRequest.contents[0].parts[recipientPart + 1].inlineData.data, enqueue.image.recipientRegionBase64)
     const schema = statementRequest.generationConfig.responseSchema
     assert.ok(schema.required.includes('document_recipient'))
     assert.equal(Object.hasOwn(schema.properties.lines.items.properties, 'package_type'), false)
