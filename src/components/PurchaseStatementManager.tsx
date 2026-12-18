@@ -78,6 +78,8 @@ type StoredStatement = {
   created_by_worker_id?: string
   warnings?: string[]
 }
+const isStatementOverviewItem = (item: StoredItem) => item.product_name?.trim() !== '免税'
+
 type MasterType = 'recipient' | 'origin' | 'product' | 'category' | 'storage_location' | 'customer'
 type MasterValue = {
   id: string
@@ -517,7 +519,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       if (recipient && normalize(statement.recipient) !== recipient) return false
       if (issuer && !normalize(statement.issuer).includes(issuer)) return false
       if (documentNumber && normalize(statement.document_number) !== documentNumber) return false
-      if (content && !statement.items.some(item => normalize(`${item.origin ?? ''} ${item.product_name ?? ''}`).includes(content))) return false
+      if (content && !statement.items.some(item => isStatementOverviewItem(item) && normalize(`${item.origin ?? ''} ${item.product_name ?? ''}`).includes(content))) return false
       return true
     })
     return [...filtered].sort((left, right) => {
@@ -1155,10 +1157,11 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           <div className="purchase-filter-actions"><button className="primary-button" type="submit" disabled={loadingStatements}><Search size={18} />{loadingStatements ? '読込中' : '検索'}</button></div>
           {filterError && <p className="notice error purchase-filter-error" role="alert">{filterError}</p>}
         </form>
-        <div className="purchase-statement-list-count">{loadingStatements ? '一覧を読み込んでいます' : `${displayedStatements.length}仕切書・${displayedStatements.reduce((sum, statement) => sum + statement.items.length, 0)}明細`}</div>
+        <div className="purchase-statement-list-count">{loadingStatements ? '一覧を読み込んでいます' : `${displayedStatements.length}仕切書・${displayedStatements.reduce((sum, statement) => sum + statement.items.filter(isStatementOverviewItem).length, 0)}明細`}</div>
         <div className="purchase-statement-overview-wrap"><table className="purchase-statement-overview"><thead><tr><th>状態</th><th>仕切書№</th><th>内容</th><th>数量</th><th>単価</th><th>日付</th><th>担当者</th><th>金額（税込）</th><th>仕入先</th><th>読取者</th><th>読取日時</th><th>画像</th></tr></thead>
           {displayedStatements.map((statement, statementIndex) => {
-            const rows: Array<StoredItem | null> = statement.items.length > 0 ? statement.items : [null]
+            const visibleItems = statement.items.filter(isStatementOverviewItem)
+            const rows: Array<StoredItem | null> = visibleItems.length > 0 ? visibleItems : [null]
             return <tbody className={`${statementIndex % 2 === 0 ? 'statement-even' : 'statement-odd'} ${statement.pending ? 'purchase-statement-pending-rows' : ''}`} key={statement.id}>{rows.map((item, itemIndex) => <tr key={item?.id ?? statement.id} onClick={statement.pending ? () => openPendingStatement(statement) : undefined}>
               {itemIndex === 0 && <><td className="purchase-statement-review-status" rowSpan={rows.length}>{statement.pending ? '確認待ち' : ''}</td><td rowSpan={rows.length}><button className="purchase-statement-number-link" type="button" onClick={(event) => { event.stopPropagation(); if (statement.pending) openPendingStatement(statement); else setSelectedStatement(statement) }}>{statement.document_number || '№未読取'}</button></td></>}
               <td>{item ? [formatJapaneseCropYear(item.crop_year), item.origin, item.product_name].filter(Boolean).join(' ') : ''}</td><td className="number-cell">{item?.quantity == null ? '' : `${Number(item.quantity).toLocaleString('ja-JP')}${item.unit ? ` ${item.unit}` : ''}`}</td><td className="number-cell">{item?.unit_price == null ? '' : Number(item.unit_price).toLocaleString('ja-JP')}</td>

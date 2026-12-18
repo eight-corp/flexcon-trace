@@ -52,11 +52,12 @@ async function checkTouchImageZoom(page, popup) {
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const width of [1440, 390]) {
-    const { db, rpc } = await purchaseStatementDatabase()
+    const { db, rpc, legacyId } = await purchaseStatementDatabase()
     await db.exec(fs.readFileSync('supabase/migrations/202611140001_purchase_statement_queue.sql', 'utf8'))
     await db.exec(fs.readFileSync('supabase/migrations/202611200003_purchase_statement_reader_name.sql', 'utf8'))
     await applyCurrentPurchaseStatementReviewMigrations(db)
     await seedStatementWarehouse(db)
+    await db.query("insert into public.flexcon_purchase_statement_items(statement_id,line_no,product_name,amount) values ($1,2,'免税',-100)", [legacyId])
     const queueSecret = (await db.query('select secret from flexcon_queue_private.settings')).rows[0].secret
     const contexts = []
     const errors = []
@@ -77,8 +78,10 @@ try {
         if (!job) break
         const number = jobNumbers.get(job.id)
         const date = { 100: '2024-10-07', 101: '2025-10-07', 102: '2027-10-07' }[number]
+        const exempt = { product_name: '免税', amount: -100 }
+        const items = Number(number) === 101 ? [exempt, ...validItems()] : Number(number) === 102 ? [exempt] : validItems()
         await rpc('reader', 'flexcon_purchase_queue_complete', { p_job_id: job.id, p_lease_token: job.leaseToken,
-          p_header: { ...validHeader(number), statement_date: date, document_recipient: 'Reader' }, p_items: validItems(), p_warnings: ['元画像で数量を確認してください'] })
+          p_header: { ...validHeader(number), statement_date: date, document_recipient: 'Reader' }, p_items: items, p_warnings: ['元画像で数量を確認してください'] })
       }
     }
     const createPage = async actor => {
@@ -271,9 +274,23 @@ try {
       assert.equal(await combinedTable.locator('th').first().textContent(), '状態')
       assert.equal(await pendingRow('100').locator('td').first().textContent(), '確認待ち')
       assert.equal(await pendingRow('LEGACY').locator('td').first().textContent(), '')
+      assert.equal(await combinedTable.getByText('免税', { exact: true }).count(), 0)
+      assert.equal(await pendingRow('LEGACY').locator('tr').count(), 1)
+      assert.equal(await pendingRow('101').locator('tr').count(), 1)
+      assert.equal(await pendingRow('101').locator('td').nth(2).textContent(), '令和8年産 青森 青天のへきれき')
+      assert.equal(await pendingRow('102').locator('td').nth(2).textContent(), '')
+      assert.equal(await reader.locator('.purchase-statement-list-count').textContent(), '4仕切書・3明細')
+      await reader.getByRole('button', { name: 'LEGACY', exact: true }).click()
+      await reader.getByText('免税', { exact: true }).waitFor()
+      await reader.getByRole('button', { name: '一覧に戻る' }).click()
       const filterForm = reader.getByRole('form', { name: '仕切書の検索条件' })
       const searchButton = filterForm.getByRole('button', { name: '検索', exact: true })
       const runSearch = async () => { await searchButton.click(); await searchButton.waitFor() }
+      await filterForm.getByLabel('産地・品名', { exact: true }).fill('免税')
+      await runSearch()
+      assert.equal(await combinedTable.locator('tbody').count(), 0)
+      await filterForm.getByLabel('産地・品名', { exact: true }).clear()
+      await runSearch()
       await filterForm.getByLabel('状態', { exact: true }).selectOption('pending')
       assert.equal(await pendingRow('LEGACY').count(), 1)
       await runSearch()
@@ -492,6 +509,7 @@ try {
       assert.equal(await viewer.getByRole('button', { name: '確認・修正', exact: true }).count(), 0)
       assert.equal(await viewer.getByRole('button', { name: '削除', exact: true }).count(), 0)
       await reader.getByRole('button', { name: '101', exact: true }).click()
+      assert.equal(await reader.getByRole('dialog', { name: '仕切書を確認', exact: true }).locator('input[value="免税"]').count(), 1)
       reader.once('dialog', prompt => prompt.accept())
       await reader.getByRole('dialog', { name: '仕切書を確認', exact: true }).getByRole('button', { name: '削除', exact: true }).click()
       await reader.getByRole('status').filter({ hasText: '仕切書を削除しました。' }).waitFor()
