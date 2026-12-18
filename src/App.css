@@ -89,6 +89,7 @@
 .calendar-mode-control .toggle-switch { width: 40px; height: 23px; border-radius: 12px; padding: 2px; }
 .calendar-mode-control .toggle-switch span { width: 19px; height: 19px; }
 .calendar-mode-control .toggle-switch[aria-checked="true"] span { transform: translateX(17px); }
+.inventory-tabs-control { margin-left: 5px; }
 .page-heading { margin-bottom: 14px; }
 .shipment-record-heading { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .qr-scan-back { margin-bottom: 12px; }
@@ -1153,6 +1154,7 @@ table thead th { text-align: center !important; }
   .brand-lockup strong { font-size: 13px; }
   .brand-mark { width: 31px; height: 31px; flex: 0 0 31px; }
   .header-actions { flex: 0 0 270px; justify-content: flex-end; }
+  .rice-app-header .header-actions { flex-basis: auto; }
 }
 
 @media (max-width: 959px) {
@@ -1165,6 +1167,12 @@ table thead th { text-align: center !important; }
   .brand-lockup small { font-size: 10px; }
   .app-header { gap: 4px; padding: 0 8px; }
   .calendar-mode-control { gap: 3px; font-size: 10px; }
+  .rice-app-header { height: auto; min-height: 64px; padding: 5px 8px; flex-wrap: wrap; }
+  .rice-app-header .brand-lockup { flex: 1 0 100%; }
+  .rice-app-header .header-actions { width: 100%; justify-content: flex-end; }
+  .rice-app-header .inventory-tabs-control { margin-left: 0; }
+  .rice-app-header .calendar-mode-control .toggle-switch { width: 34px; }
+  .rice-app-header .calendar-mode-control .toggle-switch[aria-checked="true"] span { transform: translateX(11px); }
 }
 
 @media (max-width: 1800px) {

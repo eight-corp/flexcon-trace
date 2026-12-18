@@ -48,6 +48,7 @@ try {
       page.on('pageerror', error => errors.push(error.message))
       await page.clock.setFixedTime('2026-10-21T12:00:00+09:00')
       await page.goto('https://source.test/')
+      await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       await page.getByRole('button', { name: '出荷記録', exact: true }).click()
       await page.getByRole('tab', { name: '履歴', exact: true }).click()
       const row = page.locator('.shipment-table tbody tr').first()

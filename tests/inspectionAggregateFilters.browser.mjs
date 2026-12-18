@@ -120,6 +120,7 @@ try {
       assert.equal(await page.locator('.inspection-target-row').count(), 1, 'An individual aggregate detail still highlights only its own row')
       await page.getByRole('button', { name: '検査記録へ戻る', exact: true }).click()
       await waitTotals([1000, 50])
+      await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       await nav.getByRole('button', { name: '在庫', exact: true }).click()
       await nav.getByRole('button', { name: '検査記録', exact: true }).click()
       await waitTotals([1000, 50])

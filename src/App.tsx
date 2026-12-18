@@ -25,8 +25,10 @@ function isStatementApplication() {
 }
 
 function initialTab(): Tab {
-  return isStatementApplication() ? 'statement-reader' : 'inventory-history'
+  return isStatementApplication() ? 'statement-reader' : 'inspections'
 }
+
+const INVENTORY_TABS: Tab[] = ['inventory-history', 'inventory', 'shipping-record', 'history', 'scan']
 
 function App() {
   const { mode: calendarMode, setMode: setCalendarMode } = useCalendarMode()
@@ -35,6 +37,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [loginError, setLoginError] = useState('')
   const [tab, setTab] = useState<Tab>(initialTab)
+  const [showInventoryTabs, setShowInventoryTabs] = useState(false)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [undoVersion, setUndoVersion] = useState(0)
   const [statementPhotoPending, setStatementPhotoPending] = useState(false)
@@ -167,13 +170,19 @@ function App() {
   const canOperate = worker.role !== 'viewer'
   const isAdmin = worker.role === 'admin'
   const roleName = isAdmin ? '管理者' : canOperate ? '作業者' : '閲覧者'
-  const navStyle = { '--nav-count': statementApplication ? (isAdmin ? 4 : canOperate ? 3 : 2) : isAdmin ? 7 : canOperate ? 6 : 3 } as CSSProperties
+  const riceNavCount = (showInventoryTabs ? 3 : 0) + (canOperate ? 3 : 0) + (isAdmin ? 1 : 0)
+  const navStyle = { '--nav-count': statementApplication ? (isAdmin ? 4 : canOperate ? 3 : 2) : Math.max(1, riceNavCount) } as CSSProperties
+  const toggleInventoryTabs = () => {
+    if (showInventoryTabs && INVENTORY_TABS.includes(tab)) setTab('inspections')
+    else if (!showInventoryTabs && !canOperate) setTab('inventory-history')
+    setShowInventoryTabs(!showInventoryTabs)
+  }
 
   return (
     <ReportingPeriodContext.Provider value={statementApplication ? ALL_REPORTING_PERIOD : reportingPeriod}>
     <div className="app-shell">
       <div className="app-top" ref={appTopRef}>
-      <header className="app-header">
+      <header className={`app-header${statementApplication ? '' : ' rice-app-header'}`}>
         <div className="brand-lockup">
           <span className="brand-mark"><Wheat size={21} aria-hidden="true" /></span>
           <div>
@@ -188,6 +197,10 @@ function App() {
             <button className="toggle-switch" type="button" role="switch" aria-label="西暦表示" aria-checked={calendarMode === 'seireki'} title={calendarMode === 'wareki' ? '西暦に切り替え' : '和暦に切り替え'} onClick={() => setCalendarMode(calendarMode === 'wareki' ? 'seireki' : 'wareki')}><span /></button>
             <span>西暦</span>
           </div>
+          {!statementApplication && <div className="calendar-mode-control inventory-tabs-control">
+            <span>入出庫・在庫</span>
+            <button className="toggle-switch" type="button" role="switch" aria-label="入出庫・在庫メニューを表示" aria-checked={showInventoryTabs} title={showInventoryTabs ? '入出庫・出荷・在庫を非表示' : '入出庫・出荷・在庫を表示'} onClick={toggleInventoryTabs}><span /></button>
+          </div>}
           <div className="business-header-actions">
             <button className="business-header-action" type="button" title="業務メニューへ戻る" aria-label="業務メニューへ戻る" onClick={returnToMenu} disabled={statementPhotoPending}>
               <House size={17} aria-hidden="true" />
@@ -204,6 +217,7 @@ function App() {
       </div>
 
       <main key={undoVersion} className={`app-main ${statementApplication || tab === 'history' || tab === 'inventory-history' || tab === 'inventory' || tab === 'authorizations' || tab === 'memos' || tab === 'inspections' ? 'app-main-wide' : ''} ${statementApplication ? 'app-main-statements' : ''} ${!statementApplication && tab === 'history' ? 'app-main-shipment-history' : ''} ${!statementApplication && tab === 'inspections' && inspectionAuthorizationId ? 'app-main-inspection-detail' : ''} ${!statementApplication && tab === 'inspections' && !inspectionAuthorizationId ? 'app-main-inspection-summary' : ''}`}>
+        {!statementApplication && !canOperate && !showInventoryTabs && <p className="empty-state">入出庫・在庫メニューを表示するには、上部のスイッチをオンにしてください。</p>}
         {!statementApplication && tab === 'scan' && isAdmin && (
           <>
             <button className="secondary-button qr-scan-back" type="button" onClick={() => setTab('shipping-record')}><ArrowLeft size={18} />出荷記録へ戻る</button>
@@ -281,7 +295,7 @@ function App() {
         {!statementApplication && tab === 'master' && isAdmin && <InspectionOptionManager workerId={worker.worker_id} />}
       </main>
 
-      <nav className="bottom-nav" aria-label="メインメニュー" style={navStyle}>
+      {(statementApplication || riceNavCount > 0) && <nav className="bottom-nav" aria-label="メインメニュー" style={navStyle}>
         {statementApplication ? <>
           {canOperate && <button className={tab === 'statement-reader' ? 'active' : ''} onClick={() => setTab('statement-reader')}>
             <Camera size={22} /><span>仕切書読込</span>
@@ -296,18 +310,18 @@ function App() {
             <Settings2 size={22} /><span>マスタ</span>
           </button>}
         </> : <>
-        <button className={tab === 'inventory-history' ? 'active' : ''} onClick={() => setTab('inventory-history')}>
+        {showInventoryTabs && <button className={tab === 'inventory-history' ? 'active' : ''} onClick={() => setTab('inventory-history')}>
           <List size={22} /><span>入出庫管理</span>
-        </button>
+        </button>}
         {canOperate && <button className={tab === 'inspections' ? 'active' : ''} onClick={() => { setInspectionAuthorizationId(null); setInspectionRegistrationId(null); setInspectionRecordTarget(null); setInspectionReadOnly(false); setTab('inspections') }}>
           <ClipboardList size={22} /><span>検査記録</span>
         </button>}
-        <button className={tab === 'shipping-record' || tab === 'history' || tab === 'scan' ? 'active' : ''} onClick={() => setTab(canOperate ? 'shipping-record' : 'history')}>
+        {showInventoryTabs && <button className={tab === 'shipping-record' || tab === 'history' || tab === 'scan' ? 'active' : ''} onClick={() => setTab(canOperate ? 'shipping-record' : 'history')}>
           <Truck size={22} /><span>出荷記録</span>
-        </button>
-        <button className={tab === 'inventory' ? 'active' : ''} onClick={() => setTab('inventory')}>
+        </button>}
+        {showInventoryTabs && <button className={tab === 'inventory' ? 'active' : ''} onClick={() => setTab('inventory')}>
           <Boxes size={22} /><span>在庫</span>
-        </button>
+        </button>}
         {canOperate && <button className={tab === 'authorizations' ? 'active' : ''} onClick={() => setTab('authorizations')}>
           <FileSignature size={22} /><span>委任状一覧</span>
         </button>}
@@ -318,7 +332,7 @@ function App() {
           <Settings2 size={22} /><span>マスタ</span>
         </button>}
         </>}
-      </nav>
+      </nav>}
     </div>
     </ReportingPeriodContext.Provider>
   )

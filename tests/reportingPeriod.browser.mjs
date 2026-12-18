@@ -86,6 +86,7 @@ try {
       assert.deepEqual(await page.locator('.inspection-target-row').evaluateAll(rows => rows.map(row => row.id)), ['inspection-record-f3'], 'Hidden sibling dates must not be highlighted')
       assert.match(await page.locator('.producer-inspection-heading').innerText(), /全期間の明細/)
 
+      await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       await nav.getByRole('button', { name: '在庫', exact: true }).click()
       const stock = page.locator('.inventory-balance-table tbody tr').filter({ hasText: 'Rice' })
       await stock.first().waitFor()

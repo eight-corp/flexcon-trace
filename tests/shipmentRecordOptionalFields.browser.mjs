@@ -66,6 +66,7 @@ try {
       page.on('pageerror', error => errors.push(error.message))
       await page.clock.setFixedTime('2026-10-21T12:00:00+09:00')
       await page.goto('https://shipment.test/')
+      await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       await page.getByRole('button', { name: '出荷記録', exact: true }).click()
       const form = page.locator('.shipment-registration-form')
       assert.equal(await form.evaluate(element => {

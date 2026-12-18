@@ -55,6 +55,7 @@ try {
       const page = await context.newPage()
       page.on('pageerror', error => errors.push(error.message))
       await page.goto(`https://undo.test/${scenario.statements ? '?app=statements' : ''}`)
+      if (!scenario.statements) await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       const navigation = page.getByRole('navigation', { name: 'メインメニュー' })
       await navigation.waitFor()
       const button = page.getByRole('button', { name: '直前の操作を取り消す', exact: true })

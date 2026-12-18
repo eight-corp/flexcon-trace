@@ -51,6 +51,18 @@ try {
       await page.clock.setFixedTime('2026-10-21T12:00:00+09:00')
       await page.goto('https://shipment.test/')
       const nav = page.getByRole('navigation', { name: 'メインメニュー' })
+      const inventorySwitch = page.getByRole('switch', { name: '入出庫・在庫メニューを表示' })
+      await inventorySwitch.waitFor()
+      assert.equal(await inventorySwitch.getAttribute('aria-checked'), 'false')
+      for (const name of ['入出庫管理', '出荷記録', '在庫']) {
+        assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 0)
+      }
+      if (scenario.role !== 'viewer') {
+        assert.equal(await nav.getByRole('button', { name: '検査記録', exact: true }).getAttribute('class'), 'active')
+      }
+      const switchBox = await inventorySwitch.boundingBox()
+      assert.ok(switchBox.x >= 0 && switchBox.x + switchBox.width <= scenario.width)
+      await inventorySwitch.click()
       const shipping = nav.getByRole('button', { name: '出荷記録', exact: true })
       await shipping.click()
       assert.equal(await nav.getByRole('button', { name: '出荷履歴', exact: true }).count(), 0)
@@ -127,6 +139,16 @@ try {
       }
       if (process.env.QA_ARTIFACTS) await page.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `shipment-history-${scenario.role}-${scenario.width}.png`) })
       assert.deepEqual(errors, [])
+      await inventorySwitch.click()
+      for (const name of ['入出庫管理', '出荷記録', '在庫']) {
+        assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 0)
+      }
+      assert.equal(await inventorySwitch.getAttribute('aria-checked'), 'false')
+      if (scenario.role !== 'viewer') {
+        assert.equal(await nav.getByRole('button', { name: '検査記録', exact: true }).getAttribute('class'), 'active')
+      } else {
+        assert.equal(await page.getByText('入出庫・在庫メニューを表示するには、上部のスイッチをオンにしてください。').isVisible(), true)
+      }
       console.log(`PASS shipment tabs ${scenario.role} ${scenario.width}px: navigation, permissions, drafts, filters, fresh data and keyboard access`)
     } finally {
       await context.close()
