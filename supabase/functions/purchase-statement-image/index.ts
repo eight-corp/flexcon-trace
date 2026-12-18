@@ -91,6 +91,7 @@ Deno.serve(async (request) => {
       if (!imageBase64 || imageBase64.length > 12_000_000) throw new Error('画像が大きすぎます。')
       const record = await statementImageRecord(statementId)
       const pending = record.table === 'flexcon_purchase_statement_drafts'
+      if (!pending && user.role !== 'admin') throw new Error('確認済み仕切書の画像を変更できるのは管理者のみです。')
       if (pending && (record.readerId !== user.workerId || record.confirmed)) throw new Error('この確認待ち画像は変更できません。')
       if (pending && record.imagePath) return jsonResponse(request, { imagePath: record.imagePath })
 

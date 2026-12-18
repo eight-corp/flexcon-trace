@@ -60,7 +60,10 @@ test('storage and linking failures never report success, retries recover uploade
   assert.equal((await imageService({ uploadStatus: 500 }).invoke(upload)).status, 400)
   assert.equal((await imageService({ patchMissing: true }).invoke(upload)).status, 400)
   assert.equal((await imageService({ uploadStatus: 409 }).invoke(upload)).status, 400)
-  const legacy = imageService({ legacy: true })
+  const operator = imageService({ legacy: true })
+  assert.equal((await operator.invoke(upload)).status, 400)
+  assert.equal(operator.calls.some(call => call.url.pathname.startsWith('/storage/')), false)
+  const legacy = imageService({ legacy: true, role: 'admin' })
   assert.equal((await legacy.invoke(upload)).status, 200)
   assert.equal(legacy.calls.find(call => call.url.pathname.startsWith('/storage/')).options.headers['x-upsert'], 'false')
   const path1 = JSON.parse(legacy.calls.find(call => call.url.pathname.endsWith('/flexcon_attach_purchase_statement_image')).options.body).p_image_path

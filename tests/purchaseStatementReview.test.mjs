@@ -35,22 +35,29 @@ test('purchase statements remain isolated until a different operator confirms', 
     const audit = (await db.query('select * from flexcon_purchase_statement_drafts where id=$1', [id])).rows[0]
     assert.equal(audit.confirmed_by_worker_id, 'reviewer')
     assert.ok(audit.confirmed_at)
+    const edit = { p_worker_id: 'reviewer', p_statement_id: confirmedId, p_source_type: 'camera', p_header: { ...validHeader(), issuer: '修正済み仕入先' }, p_items: validItems() }
+    await assert.rejects(rpc('reviewer', 'flexcon_save_purchase_statement', edit), /unauthorized/)
+    await assert.rejects(rpc('viewer', 'flexcon_save_purchase_statement', { ...edit, p_worker_id: 'viewer' }), /unauthorized/)
+    assert.deepEqual((await db.query('select * from flexcon_purchase_statements where id=$1', [confirmedId])).rows[0], confirmed)
+    assert.equal(await rpc('admin', 'flexcon_save_purchase_statement', { ...edit, p_worker_id: 'admin' }), confirmedId)
+    assert.equal((await db.query('select issuer from flexcon_purchase_statements where id=$1', [confirmedId])).rows[0].issuer, '修正済み仕入先')
     assert.deepEqual((await db.query('select * from flexcon_purchase_statements where id=$1', [legacyId])).rows[0], legacy)
     await assert.rejects(rpc('reader', 'flexcon_save_purchase_statement', { p_worker_id: 'reader', p_statement_id: null, p_source_type: 'camera', p_header: validHeader('BYPASS'), p_items: validItems() }), /確認待ち/)
     await assert.rejects(rpc('reader', 'flexcon_submit_purchase_statement', { ...submit, p_draft_id: randomUUID(), p_items: [] }), /読取明細/)
   } finally { await db.close() }
 })
 
-test('duplicate numbers require explicit replacement by a different reviewer and manual entries also wait', async () => {
+test('duplicate numbers require explicit replacement by a different administrator and manual entries also wait', async () => {
   const { db, rpc, legacyId } = await purchaseStatementDatabase()
   const id = randomUUID()
   try {
-    await rpc('admin', 'flexcon_submit_purchase_statement', { p_worker_id: 'admin', p_draft_id: id, p_source_type: 'manual', p_header: validHeader('LEGACY'), p_items: validItems(), p_warnings: [] })
-    const args = { p_worker_id: 'reader', p_draft_id: id, p_header: validHeader('LEGACY'), p_items: [{ ...validItems()[0], quantity: 2, amount: 2000 }] }
-    await assert.rejects(rpc('admin', 'flexcon_confirm_purchase_statement', { ...args, p_worker_id: 'admin' }), /読取者本人/)
-    await assert.rejects(rpc('reader', 'flexcon_confirm_purchase_statement', args), /duplicate key/)
+    await rpc('reader', 'flexcon_submit_purchase_statement', { p_worker_id: 'reader', p_draft_id: id, p_source_type: 'manual', p_header: validHeader('LEGACY'), p_items: validItems(), p_warnings: [] })
+    const args = { p_worker_id: 'reviewer', p_draft_id: id, p_header: validHeader('LEGACY'), p_items: [{ ...validItems()[0], quantity: 2, amount: 2000 }] }
+    await assert.rejects(rpc('reader', 'flexcon_confirm_purchase_statement', { ...args, p_worker_id: 'reader' }), /読取者本人/)
+    await assert.rejects(rpc('reviewer', 'flexcon_confirm_purchase_statement', args), /duplicate key/)
+    await assert.rejects(rpc('reviewer', 'flexcon_confirm_purchase_statement', { ...args, p_replace_statement_id: legacyId }), /unauthorized/)
     assert.equal((await db.query('select confirmed_at from flexcon_purchase_statement_drafts where id=$1', [id])).rows[0].confirmed_at, null)
-    assert.equal(await rpc('reader', 'flexcon_confirm_purchase_statement', { ...args, p_replace_statement_id: legacyId }), legacyId)
+    assert.equal(await rpc('admin', 'flexcon_confirm_purchase_statement', { ...args, p_worker_id: 'admin', p_replace_statement_id: legacyId }), legacyId)
     assert.equal((await db.query('select count(*)::int as count from flexcon_purchase_statements')).rows[0].count, 1)
     assert.equal(Number((await db.query('select quantity from flexcon_purchase_statement_items where statement_id=$1', [legacyId])).rows[0].quantity), 2)
     const secondId = randomUUID()

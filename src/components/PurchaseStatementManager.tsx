@@ -704,7 +704,10 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     setViewingImageUrl((data as { signedUrl: string }).signedUrl)
   }
 
+  const canEditStatement = (statement: StoredStatement) => statement.pending ? canOperate : isAdmin
+
   const editStatement = (statement: StoredStatement) => {
+    if (!canEditStatement(statement)) return
     setNotice(null)
     if (mode === 'list') window.scrollTo(0, 0)
     setEditor({
@@ -784,6 +787,9 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const persistStatement = async (statementId: string | null) => {
     if (!editor || busy || (editor.pending && !canConfirmPending)) return
+    if (!isAdmin && (!editor.pending || (statementId && statementId !== editor.id))) {
+      return setNotice({ type: 'error', text: '確認済みの仕切書を編集または上書きできるのは管理者のみです。' })
+    }
     setDuplicateStatement(null)
     setNotice(null)
     setBusy(true)
@@ -825,6 +831,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const saveStatement = async () => {
     if (!editor || busy || (editor.pending && !canConfirmPending)) return
+    if (!editor.pending && editor.id && !isAdmin) return
     const calculationError = statementCalculationError(editor)
     if (calculationError) return setNotice({ type: 'error', text: calculationError })
     if (mode === 'reader' && !editor.id) {
@@ -860,6 +867,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       return setNotice({ type: 'error', text: error.message })
     }
     if (data) {
+      if (!isAdmin) return setNotice({ type: 'error', text: '同じ仕切書№が登録されています。確認済みの仕切書を上書きできるのは管理者のみです。' })
       setDuplicateStatement(data as DuplicateStatement)
       return
     }
@@ -1222,7 +1230,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         <td data-label="行">{index + 1}</td><td data-label="産年">{formatJapaneseCropYear(item.crop_year)}</td><td data-label="産地">{item.origin}</td><td data-label="品名">{item.product_name}</td><td data-label="数量" className="number-cell">{item.quantity == null ? '' : Number(item.quantity).toLocaleString('ja-JP')}</td><td data-label="単位">{item.unit}</td><td data-label="単価" className="number-cell">{formatMoney(item.unit_price)}</td><td data-label="金額" className="number-cell">{formatMoney(item.amount)}{item.product_name.trim() !== '免税' && <CalculationValue value={calculatedLineAmount(item.product_name, item.quantity, item.unit_price)} />}</td>
       </tr>)}</tbody></table></div>
     </section>
-    <div className="purchase-statement-detail-actions">{canOperate && <button className="primary-button" type="button" onClick={() => selectedStatement.pending ? openOverviewStatement(selectedStatement) : editStatement(selectedStatement)} disabled={busy}><Pencil size={17} />{selectedStatement.pending ? '確認・修正' : '編集'}</button>}{canDeleteStatement(selectedStatement) && <button className="danger-button" type="button" onClick={() => void deleteStatement(selectedStatement)} disabled={busy}><Trash2 size={17} />削除</button>}</div>
+    <div className="purchase-statement-detail-actions">{canEditStatement(selectedStatement) && <button className="primary-button" type="button" onClick={() => selectedStatement.pending ? openOverviewStatement(selectedStatement) : editStatement(selectedStatement)} disabled={busy}><Pencil size={17} />{selectedStatement.pending ? '確認・修正' : '編集'}</button>}{canDeleteStatement(selectedStatement) && <button className="danger-button" type="button" onClick={() => void deleteStatement(selectedStatement)} disabled={busy}><Trash2 size={17} />削除</button>}</div>
   </section>
 
   const visibleCaptureJobs = captureJobs.filter(job => job.status !== 'succeeded' && job.status !== 'cancelled')

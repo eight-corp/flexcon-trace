@@ -39,6 +39,7 @@ export async function purchaseStatementDatabase() {
     p_worker_id: 'admin', p_statement_id: null, p_source_type: 'manual', p_header: validHeader('LEGACY'), p_items: validItems(),
   })
   await db.exec(fs.readFileSync('supabase/migrations/202610070002_purchase_statement_review.sql', 'utf8'))
+  await db.exec(fs.readFileSync('supabase/migrations/20261218063947_purchase_statement_confirmed_admin_edits.sql', 'utf8'))
   return { db, rpc, legacyId }
 }
 
