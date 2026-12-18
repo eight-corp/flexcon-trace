@@ -405,6 +405,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const cameraRef = useRef<HTMLInputElement>(null)
   const [statements, setStatements] = useState<StoredStatement[]>([])
   const [masters, setMasters] = useState<MasterValue[]>([])
+  const [mastersLoaded, setMastersLoaded] = useState(false)
   const [masterDrafts, setMasterDrafts] = useState<Record<MasterType, string>>({ recipient: '', origin: '', product: '', category: '', storage_location: '', customer: '' })
   const [productCategoryId, setProductCategoryId] = useState('')
   const [productIsVarietyRice, setProductIsVarietyRice] = useState(false)
@@ -498,6 +499,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     const loaded = (masterResult.data ?? []) as MasterValue[]
     const loadedPurchaseInventory = (purchaseInventoryResult.data ?? []) as PurchaseInventoryMaster[]
     setMasters(loaded)
+    setMastersLoaded(true)
     setMasterNameEdits(Object.fromEntries(loaded.map((item) => [item.id, item.name])))
     setMasterSurnameEdits(Object.fromEntries(loaded.filter((item) => item.value_type === 'recipient').map((item) => [item.id, item.recipient_surname ?? ''])))
     setProductEdits(Object.fromEntries(loaded.filter((item) => item.value_type === 'product').map((item) => [item.id, {
@@ -1147,6 +1149,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const editorWarnings = editor ? statementReviewWarnings({
     warnings: editor.warnings, invoiceNumber: editor.header.invoiceNumber,
     lines: editorReviewLines(editor),
+    productMasterNames: mastersLoaded ? suggestions('product') : undefined,
     taxTreatment: editor.header.taxTreatment, taxAmount: editor.header.taxAmount, totalAmount: editor.header.totalAmount,
   }) : []
   const editorForm = editor && <form className="purchase-statement-editor" noValidate onSubmit={(event) => {

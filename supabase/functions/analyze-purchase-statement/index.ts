@@ -162,8 +162,9 @@ async function generateStatement(
   productMasterNames: string[],
   originMasterNames: string[],
 ) {
-  const productMasterPrompt = productMasterNames.length > 0
-    ? `\n品名マスタ候補: ${productMasterNames.map((name) => JSON.stringify(name)).join('、')}\n画像の筆跡と一致する候補がある場合だけ、その候補の正式表記をproduct_nameへ使う。似た別銘柄へ置き換えず、一致しない場合は画像どおりに読む。`
+  const otherProductNames = productMasterNames.filter(name => !garlicBase(name)).slice(0, 100)
+  const productMasterPrompt = otherProductNames.length > 0
+    ? `\n品名マスタ候補: ${otherProductNames.map((name) => JSON.stringify(name)).join('、')}\n画像の筆跡と一致する候補がある場合だけ、その候補の正式表記をproduct_nameへ使う。似た別銘柄へ置き換えず、一致しない場合は画像どおりに読む。にんにくの規格は候補に関係なく、各行の手書き文字をそのまま使う。`
     : ''
   const originMasterPrompt = originMasterNames.length > 0
     ? `\n産地マスタ候補: ${originMasterNames.map((name) => JSON.stringify(name)).join('、')}\n画像に一致する産地がある場合は正式表記をoriginへ使う。`
@@ -287,12 +288,13 @@ const responseSchema = {
           crop_year: { type: 'STRING' },
           origin: { type: 'STRING' },
           product_name: { type: 'STRING' },
+          written_product_name: { type: 'STRING' },
           quantity: { type: 'NUMBER' },
           unit: { type: 'STRING' },
           unit_price: { type: 'NUMBER' },
           amount: { type: 'NUMBER' },
         },
-        required: ['crop_year', 'origin', 'product_name', 'quantity', 'unit', 'unit_price', 'amount'],
+        required: ['crop_year', 'origin', 'product_name', 'written_product_name', 'quantity', 'unit', 'unit_price', 'amount'],
       },
     },
     warnings: { type: 'ARRAY', items: { type: 'STRING' } },
@@ -319,6 +321,42 @@ function looksLikePackageDescription(value: string) {
   return compact.replace(/([a-z])\.(?=\d)/gi, '$1,').split(/[×x+,、・]/i).every(part => packagePart.test(part))
 }
 
+function garlicBase(value: string) {
+  return value.match(/^.*?(?:にんにく|ニンニク|大蒜)/)?.[0] ?? ''
+}
+
+function stripProductPackaging(value: string) {
+  const name = value.replace(/[（(]([^()（）]+)[)）]/g, (match, description: string) =>
+    looksLikePackageDescription(description) ? '' : match).trim()
+  return looksLikePackageDescription(name) ? '' : name
+}
+
+const dittoMark = /^(?:〃|同上|["“”″]+)\s*/
+
+function resolveGarlicProduct(productName: string, writtenName: string, previousName: string) {
+  const words = writtenName.split(/\s+/)
+  while (words.length > 1 && looksLikePackageDescription(words[words.length - 1])) words.pop()
+  writtenName = words.join(' ')
+  const previousBase = garlicBase(previousName)
+  const writtenBase = garlicBase(writtenName)
+  const productBase = garlicBase(productName)
+  if (writtenBase) return `${writtenBase.trim()}${writtenName.slice(writtenBase.length).replace(/\s+/g, '').normalize('NFKC')}`
+
+  if (previousBase && dittoMark.test(writtenName)) {
+    const grade = writtenName.replace(dittoMark, '').trim()
+    return grade ? `${previousBase}${grade.replace(/\s+/g, '').normalize('NFKC')}` : previousName
+  }
+
+  // A short grade such as AL, B2L, CM or 加工 is the current row's specification.
+  const standaloneGrade = /^(?:[A-Za-z0-9]+(?:根付(?:き)?)?|加工|バラ|ばら)$/
+  if (previousBase && standaloneGrade.test(writtenName.normalize('NFKC'))
+    && (!productName || productBase || standaloneGrade.test(productName.normalize('NFKC')))) {
+    return `${previousBase}${writtenName.normalize('NFKC')}`
+  }
+
+  return productName
+}
+
 const prefectureOrigins = [
   '北海道', '青森', '岩手', '宮城', '秋田', '山形', '福島', '茨城', '栃木', '群馬', '埼玉', '千葉', '東京', '神奈川',
   '新潟', '富山', '石川', '福井', '山梨', '長野', '岐阜', '静岡', '愛知', '三重', '滋賀', '京都', '大阪', '兵庫',
@@ -326,7 +364,7 @@ const prefectureOrigins = [
   '熊本', '大分', '宮崎', '鹿児島', '沖縄',
 ]
 
-function normalizeStatementLines(statement: Record<string, unknown>, originMasterNames: string[]) {
+export function normalizeStatementLines(statement: Record<string, unknown>, originMasterNames: string[]) {
   if (!Array.isArray(statement.lines)) return statement
   const normalized: Array<Record<string, unknown>> = []
   const originCandidates = [...new Set([...originMasterNames, ...prefectureOrigins])].sort((left, right) => right.length - left.length)
@@ -338,10 +376,9 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
     if (!rawLine || typeof rawLine !== 'object') continue
     const line = { ...(rawLine as Record<string, unknown>) }
     delete line.package_type
-    let rawProductName = typeof line.product_name === 'string' ? line.product_name.trim() : ''
-    rawProductName = rawProductName.replace(/[（(]([^()（）]+)[)）]/g, (match, description: string) =>
-      looksLikePackageDescription(description) ? '' : match).trim()
-    if (looksLikePackageDescription(rawProductName)) rawProductName = ''
+    let rawProductName = stripProductPackaging(typeof line.product_name === 'string' ? line.product_name : '')
+    let writtenProductName = stripProductPackaging(typeof line.written_product_name === 'string' ? line.written_product_name : rawProductName)
+    delete line.written_product_name
     let rawOrigin = typeof line.origin === 'string' ? line.origin.trim() : ''
     const rawCropYear = typeof line.crop_year === 'string' ? line.crop_year.trim() : String(line.crop_year ?? '').trim()
     if (!rawOrigin && rawProductName) {
@@ -351,7 +388,13 @@ function normalizeStatementLines(statement: Record<string, unknown>, originMaste
         rawProductName = rawProductName.slice(matchedOrigin.length).replace(/^[\s　・:：-]+/, '').trim()
       }
     }
-    line.origin = rawOrigin
+    if (rawOrigin && writtenProductName.startsWith(rawOrigin)) {
+      writtenProductName = writtenProductName.slice(rawOrigin.length).replace(/^[\s　・:：-]+/, '').trim()
+    }
+    rawProductName = resolveGarlicProduct(rawProductName, writtenProductName, previousProductName)
+    const isDitto = dittoMark.test(writtenProductName)
+    line.origin = rawOrigin || (isDitto ? previousOrigin : '')
+    if (isDitto && !rawCropYear && previousCropYear) line.crop_year = previousCropYear
     const quantity = Number(line.quantity) || 0
     const unitPrice = Number(line.unit_price) || 0
     const amount = Number(line.amount) || 0
@@ -500,8 +543,10 @@ const prompt = `
 - 荷姿は出力しない。品名に併記された「（13c）」「（1c.16k）」などの容器・内訳表記も品名から除く。AB2LやCMなどの等級・サイズは品名の一部として残す。
 - crop_year: その明細に明記された産年を西暦4桁で返す。和暦は西暦へ変換する。省略されている行は推測せず空文字。
 - origin: 品名欄に書かれた都道府県名や地域名などの産地だけを返す（例: 「青森 青天のへきれき」なら「青森」）。記載がなければ空文字。産地をproduct_nameへ含めない。
+- written_product_name: 各行の品名欄に実際に書かれた商品名と規格を、文字ごとにそのまま転記する。産年、産地、容器数・荷姿・内訳は除き、同上記号（〃、手書きの二本線、同上）は「〃」として残す。例: 「2026年にんにく A2L」は「にんにくA2L」、「〃 AL 10c 9k」は「〃 AL」、「〃 加工」は「〃 加工」。直前の行から展開した品名やマスタ候補による置換はこの項目に入れない。規格の文字が不鮮明なら該当する行をwarningsに記載する。
 - product_name: 産地を除いた品名だけを返す（例: 「青森 青天のへきれき」なら「青天のへきれき」）。産年と荷姿も除く。手書きの一文字ずつを確認し、特に米の銘柄を字形が似た別銘柄へ勝手に置き換えない。「青天のへきれき」は一つの正式な銘柄名であり、「萩のきらめき」と読み替えない。品名マスタ候補が提示され、画像の筆跡と一致する候補がある場合はその正式表記を使う。
-- 品名欄に「〃」などの同上記号と、その行固有の等級・サイズが併記されている場合は、直前の品名の共通部分だけを引き継ぎ、等級・サイズは現在の行に書かれた値を使う。産地の記載がなければ仕入先住所などから推測しない。
+- にんにくの品名欄で「〃」や手書きの二本線に規格が続く場合、その記号は産年・産地・「にんにく」までの共通部分を表す。現在の行の規格は必ずその行から一文字ずつ読み、前の行の規格を繰り返さない。規格は英数字の組合せや「加工」などで、マスタに存在しない規格もそのまま品名に付ける。例えば最初の行が「2026年にんにく A2L」、続く行が「〃 AL」「〃 B2L」「〃 BL」「〃 C2L」「〃 CL」「〃 CM」「〃 加工」なら、産年は全行2026、品名は順に「にんにくA2L」「にんにくAL」「にんにくB2L」「にんにくBL」「にんにくC2L」「にんにくCL」「にんにくCM」「にんにく加工」とする。A・AB・B・C、2L・L・Mの違いを確認し、既存の規格に置き換えない。規格だけが書かれた行も同じにんにくの明細として扱う。産地の記載がなければ仕入先住所などから推測しない。
+- その他の品名欄でも同上記号に現在の行固有の等級・サイズが続く場合は、直前の品名の共通部分を引き継いでその行固有の値を使う。
 - 品名が「免税」の行は商品名ではなく、インボイス登録番号のない仕入元に対する金額を表す明細である。「免税」をproduct_nameへそのまま入れ、対応する金額の絶対値に必ずマイナス符号を付けてamountへ返し、他の商品明細へ合算しない。画像上ですでにマイナスならそのまま負数にする。数量が記載されていなければquantityは0とし、架空の数量を補わない。
 - exemption_amounts: 明細表の最終行まで再確認し、画像に実際に「免税」と書かれた行の右端の金額を、行の順に配列へ入れる。特に合計欄の直上を見落とさない。金額が判読できない免税行は0を入れる。免税行がなければ空配列。登録番号がないことや合計との金額差だけで免税行を推測しない。同じ免税行はlinesにも必ず含める。
 - この仕切書ではインボイス番号が未記載の場合、免税額の明細が必須である。番号が空欄なら必ず明細の下部と合計欄の直上を再確認し、実際に記載された免税額を漏らさず読む。金額が見つからない、または判読できない場合は確認事項とし、差額から金額を補わない。インボイス番号の数字13桁が記載されているのに免税行も見える場合は、両方の読取内容を保持して確認事項にする。
@@ -526,9 +571,9 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     const detailRegionBase64 = body.detailRegionBase64 ?? ''
     const recipientRegionBase64 = body.recipientRegionBase64 ?? ''
     const lowerDetailRegionBase64 = body.lowerDetailRegionBase64 ?? ''
-    const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string').map(name => name.trim()).filter(Boolean).slice(0, 100) : []
+    const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string').map(name => name.trim()).filter(Boolean) : []
     const productMasterNames = names(body.productMasterNames)
-    const originMasterNames = names(body.originMasterNames)
+    const originMasterNames = names(body.originMasterNames).slice(0, 100)
     const mimeType = body.mimeType!
     const primaryModel = Deno.env.get('GEMINI_MODEL') || 'gemini-3.1-flash-lite'
     const fallbackModel = Deno.env.get('GEMINI_FALLBACK_MODEL') || 'gemini-3.7-flash'
@@ -572,6 +617,7 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     validateStatementTax(statement)
     statement.warnings = statementReviewWarnings({
       warnings: statement.warnings, invoiceNumber: statement.invoice_number, lines: statement.lines as Record<string, unknown>[],
+      productMasterNames: Array.isArray(body.productMasterNames) ? productMasterNames : undefined,
       taxTreatment: statement.tax_treatment, taxAmount: statement.tax_amount, totalAmount: statement.total_amount,
     })
     return { statement, provider: 'gemini', model: models[0] }

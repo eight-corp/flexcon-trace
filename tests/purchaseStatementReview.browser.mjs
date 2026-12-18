@@ -426,6 +426,7 @@ try {
       await reader.getByRole('status').filter({ hasText: '読取者本人は確認できません' }).waitFor()
       assert.equal(await reader.getByRole('button', { name: '確認して確定', exact: true }).count(), 0)
       const readerEditor = reader.getByRole('region', { name: '仕切書を確認', exact: true })
+      assert.equal(await readerEditor.locator('td[data-label="数量"] input').first().evaluate(input => getComputedStyle(input).appearance), 'textfield')
       assert.equal(await readerEditor.getByText('荷姿', { exact: true }).count(), 0)
       assert.equal(await readerEditor.getByText('インボイス登録番号が記載されていません。', { exact: true }).count(), 0)
       assert.equal(await readerEditor.getByText('荷姿のみの記載のため、直上の明細から品名を引き継ぎました。', { exact: true }).count(), 0)

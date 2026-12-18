@@ -100,7 +100,23 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const warningExports = {}
     vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/_shared/statement-review-warnings.ts', 'utf8')), { ...globals, exports: warningExports })
     vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').replace('import.meta.main', 'false')), { ...globals, exports: engineExports, require: () => warningExports })
+    const garlicRows = ['A2L', 'AL', 'B2L', 'BL', 'C2L', 'CL', 'CM', '加工'].map((grade, index) => ({
+      crop_year: index === 0 ? '2026' : '', origin: '',
+      product_name: index < 2 ? 'にんにくA2L' : 'にんにくAB2L',
+      written_product_name: index === 0 ? 'にんにく A2L' : `〃 ${grade}`,
+      quantity: index + 1, unit_price: 100, amount: (index + 1) * 100,
+    }))
+    garlicRows[1].written_product_name = '〃 ＡＬ（10c） 9k'
+    const garlic = engineExports.normalizeStatementLines({ lines: garlicRows }, [])
+    assert.deepEqual(Array.from(garlic.lines, line => line.product_name), ['にんにくA2L', 'にんにくAL', 'にんにくB2L', 'にんにくBL', 'にんにくC2L', 'にんにくCL', 'にんにくCM', 'にんにく加工'])
+    assert.ok(garlic.lines.every(line => line.crop_year === '2026' && !Object.hasOwn(line, 'written_product_name')))
+    const gradeOnly = engineExports.normalizeStatementLines({ lines: [garlicRows[0], { ...garlicRows[1], written_product_name: 'ABM' }, { ...garlicRows[1], written_product_name: '〃' }, { ...garlicRows[1], product_name: '青天のへきれき', written_product_name: '青天のへきれき' }] }, [])
+    assert.deepEqual(Array.from(gradeOnly.lines, line => line.product_name), ['にんにくA2L', 'にんにくABM', 'にんにくABM', '青天のへきれき'])
     const reviewWarnings = input => Array.from(warningExports.statementReviewWarnings(input))
+    const garlicMasterReview = { lines: garlic.lines, invoiceNumber: 'T1234567890123', productMasterNames: ['にんにくA2L', 'にんにくAL', 'にんにくB2L', 'にんにくBL', 'にんにくC2L', 'にんにくCL', 'にんにくCM'] }
+    const missingGrade = '8行目の品名「にんにく加工」は品名マスタに登録されていません。'
+    assert.deepEqual(reviewWarnings(garlicMasterReview), [missingGrade])
+    assert.deepEqual(reviewWarnings({ ...garlicMasterReview, warnings: [missingGrade], productMasterNames: [...garlicMasterReview.productMasterNames, 'にんにく加工'] }), [])
     const informational = [
       '仕入先の登録番号が確認できませんでした。原本を確認してください。',
       '明細8行目の品名が免税のため、指示通りproduct_nameを免税、amountを負数として処理しました。',
@@ -216,6 +232,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const schema = statementRequest.generationConfig.responseSchema
     assert.ok(schema.required.includes('document_recipient'))
     assert.ok(schema.required.includes('exemption_amounts'))
+    assert.ok(schema.properties.lines.items.required.includes('written_product_name'))
     assert.equal(Object.hasOwn(schema.properties.lines.items.properties, 'package_type'), false)
     assert.equal(schema.properties.lines.items.required.includes('package_type'), false)
     assert.equal((await invoke({ action: 'signed-url', jobId: id }, 'viewer')).status, 200)

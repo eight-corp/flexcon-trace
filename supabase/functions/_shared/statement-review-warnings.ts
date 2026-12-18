@@ -7,6 +7,7 @@ type ReviewLine = {
 
 type ReviewInformation = {
   warnings?: unknown
+  productMasterNames?: string[]
   invoiceNumber?: unknown
   lines: ReviewLine[]
   taxTreatment?: unknown
@@ -45,6 +46,8 @@ export function statementInvoiceExemptionErrors(invoiceNumber: unknown, lines: R
 
 export function statementReviewWarnings(info: ReviewInformation): string[] {
   const raw = Array.isArray(info.warnings) ? info.warnings.filter((warning): warning is string => typeof warning === 'string') : []
+  const compareProduct = (name: string) => name.normalize('NFKC').replace(/\s+/g, '')
+  const masterNames = info.productMasterNames === undefined ? undefined : new Set(info.productMasterNames.map(compareProduct))
   const invoice = normalizedInvoiceNumber(info.invoiceNumber)
   const invoiceDigits = invoice.replace(/\D/g, '').length
   const exemptionRows = info.lines.filter(exempt)
@@ -64,6 +67,7 @@ export function statementReviewWarnings(info: ReviewInformation): string[] {
     const retained: string[] = []
     let suppressed = false
     for (const sentence of warning.split(/(?<=[。！？])|\r?\n/).map(part => part.trim()).filter(Boolean)) {
+      if (masterNames && /^\d+行目の品名「.*」は品名マスタに登録されていません。$/.test(sentence)) continue
       const invoiceNotice = /インボイス|登録番号/.test(sentence) && !/No\.|№|手書き行|の間|担当者|仕入先(?:名|を|が)|支払方法|税込合計|明細金額/.test(sentence)
       const packageNotice = /荷姿|容器|梱包|括弧内|内訳表記/.test(sentence)
       const exemptionNotice = /免税/.test(sentence)
@@ -95,6 +99,10 @@ export function statementReviewWarnings(info: ReviewInformation): string[] {
   const invoiceErrors = statementInvoiceExemptionErrors(info.invoiceNumber, info.lines)
 
   for (const [index, line] of info.lines.entries()) {
+    const product = String(line.product_name ?? '').trim()
+    if (masterNames && /にんにく|ニンニク|大蒜/.test(product) && !masterNames.has(compareProduct(product))) {
+      warnings.push(`${index + 1}行目の品名「${product}」は品名マスタに登録されていません。`)
+    }
     const amount = numeric(line.amount)
     if (exempt(line)) continue
     if (amount != null && amount < 0) {
