@@ -4,7 +4,7 @@ import { ArrowLeft, Camera, Check, ChevronDown, ChevronUp, FileImage, Keyboard, 
 import { supabase } from '../lib/supabase'
 import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseCropYearInput, JapaneseDateInput } from './JapaneseDateInput'
-import { PurchaseStatementFloatingImage, PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
+import { PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
 
 type Mode = 'reader' | 'list' | 'master'
 type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
@@ -443,12 +443,10 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     imageTriggerRef.current = null
   }, [])
 
-  const floatingImage = Boolean(selectedStatement?.image_path)
-
   useEffect(() => {
     const dialog = imageDialogRef.current
-    if (viewingImageUrl && !floatingImage && dialog && !dialog.open) dialog.showModal()
-  }, [viewingImageUrl, floatingImage])
+    if (viewingImageUrl && dialog && !dialog.open) dialog.showModal()
+  }, [viewingImageUrl])
 
   const loadStatements = useCallback(async (background = false, refreshConfirmed = !background) => {
     if (background && statementsManualLoading.current) return
@@ -895,14 +893,23 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const openStatementImage = async (statement: StoredStatement) => {
     if (!statement.image_path || busy || imageLoading) return
+    const imageTab = window.open('about:blank', '_blank')
+    if (!imageTab) return setNotice({ type: 'error', text: '画像を表示する別タブを開けませんでした。ブラウザのポップアップ設定を確認してください。' })
     const request = ++imageRequest.current
-    setImageDisplayFailed(false)
     setImageLoading(true)
     setNotice(null)
     try {
+      imageTab.opener = null
+      imageTab.document.title = '仕切書画像'
+      if (imageTab.document.body) imageTab.document.body.textContent = '画像を読み込んでいます...'
       const url = await requestStatementImageUrl(statement.id)
-      if (request === imageRequest.current) setViewingImageUrl(url)
+      if (!imageTab.closed) {
+        const viewerUrl = new URL('statement-image.html', window.location.href)
+        viewerUrl.hash = encodeURIComponent(url)
+        imageTab.location.replace(viewerUrl.href)
+      }
     } catch (error) {
+      if (!imageTab.closed) imageTab.close()
       if (request === imageRequest.current) setNotice({ type: 'error', text: error instanceof Error ? error.message : '仕切書画像を開けませんでした。' })
     } finally {
       if (request === imageRequest.current) setImageLoading(false)
@@ -1111,10 +1118,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           : preview?.url ? <img src={preview.url} alt="仕切書の原画像" onError={() => setStatementPreview(current => current?.id === statement.id ? { ...current, failed: true } : current)} />
             : <p role="status">画像を読み込んでいます...</p>}
       </div>
-      <figcaption><span>ファイル情報</span><button className="purchase-statement-file-link" type="button" title="画像をポップアップ表示" onClick={(event) => {
-        imageTriggerRef.current = event.currentTarget
-        void openStatementImage(statement)
-      }} disabled={busy || imageLoading}>{fileName}</button></figcaption>
+      <figcaption><span>ファイル情報</span><button className="purchase-statement-file-link" type="button" title="画像を別タブで表示" onClick={() => void openStatementImage(statement)} disabled={busy || imageLoading}>{fileName}</button></figcaption>
     </figure>
   }
 
@@ -1330,8 +1334,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       </section>
     </div>}
     {duplicateStatement && editor && <div className="modal-backdrop" role="presentation"><section className="registration-modal purchase-statement-duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-statement-duplicate-title"><div className="modal-header"><div><h2 id="purchase-statement-duplicate-title">同じ仕切書№が登録されています</h2><p>仕切書№「{duplicateStatement.document_number}」は{formatJapaneseDate(duplicateStatement.statement_date)}に登録済みです。</p></div></div><p>現在の内容で既存の仕切書を上書きしますか？</p><div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setDuplicateStatement(null)} disabled={busy}>キャンセル</button><button className="primary-button" type="button" onClick={() => void persistStatement(duplicateStatement.id)} disabled={busy}><Save size={18} />{busy ? '上書き中...' : '上書き'}</button></div></section></div>}
-    {floatingImage && viewingImageUrl && <PurchaseStatementFloatingImage url={viewingImageUrl} failed={imageDisplayFailed} onError={() => setImageDisplayFailed(true)} onClose={closeImage} />}
-    {viewingImageUrl && !floatingImage && <dialog ref={imageDialogRef} className="registration-modal purchase-statement-image-modal" aria-label="保存した仕切書画像"
+    {viewingImageUrl && <dialog ref={imageDialogRef} className="registration-modal purchase-statement-image-modal" aria-label="保存した仕切書画像"
       onClose={() => closeImage()}
       onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
       <div className="modal-header"><h2>保存した仕切書画像</h2><button className="secondary-button" type="button" aria-label="画像を閉じる" onClick={() => imageDialogRef.current?.close()}><X size={18} />閉じる</button></div>

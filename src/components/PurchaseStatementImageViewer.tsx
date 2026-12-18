@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { Minus, Move, Plus, X } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { Minus, Plus } from 'lucide-react'
 
 type Point = { x: number; y: number }
 type Anchor = { x: number; y: number; imageX: number; imageY: number }
@@ -95,81 +95,4 @@ export function PurchaseStatementImageViewer({ url, onError }: { url: string; on
         onError={onError} />
     </div>
   </>
-}
-
-export function PurchaseStatementFloatingImage({ url, failed, onError, onClose }: {
-  url: string; failed: boolean; onError: () => void; onClose: () => void
-}) {
-  const panelRef = useRef<HTMLElement>(null)
-  const handleRef = useRef<HTMLButtonElement>(null)
-  const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
-  const [position, setPosition] = useState<Point | null>(null)
-
-  const moveTo = (x: number, y: number) => {
-    const panel = panelRef.current?.getBoundingClientRect()
-    if (!panel) return
-    const viewport = window.visualViewport
-    const left = viewport?.offsetLeft ?? 0
-    const top = viewport?.offsetTop ?? 0
-    const right = left + (viewport?.width ?? window.innerWidth)
-    const bottom = top + (viewport?.height ?? window.innerHeight)
-    setPosition({
-      x: Math.max(left, Math.min(x, right - panel.width)),
-      y: Math.max(top, Math.min(y, bottom - panel.height)),
-    })
-  }
-
-  useLayoutEffect(() => {
-    const keepVisible = () => {
-      const panel = panelRef.current?.getBoundingClientRect()
-      if (panel) moveTo(panel.left, panel.top)
-    }
-    window.addEventListener('resize', keepVisible)
-    window.visualViewport?.addEventListener('resize', keepVisible)
-    window.visualViewport?.addEventListener('scroll', keepVisible)
-    handleRef.current?.focus({ preventScroll: true })
-    return () => {
-      window.removeEventListener('resize', keepVisible)
-      window.visualViewport?.removeEventListener('resize', keepVisible)
-      window.visualViewport?.removeEventListener('scroll', keepVisible)
-    }
-  }, [])
-
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
-    }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [onClose])
-
-  return <section ref={panelRef} className="registration-modal purchase-statement-image-modal purchase-statement-floating-image" role="dialog" aria-label="保存した仕切書画像" aria-modal="false"
-    style={position ? { left: position.x, top: position.y, right: 'auto' } : undefined}>
-    <div className="modal-header">
-      <h2><button ref={handleRef} className="purchase-statement-image-move" type="button" aria-label="画像ウィンドウを移動" title="ドラッグまたは矢印キーで移動"
-        onPointerDown={(event) => {
-          if (event.button !== 0 || drag.current) return
-          const panel = panelRef.current?.getBoundingClientRect()
-          if (!panel) return
-          drag.current = { pointerId: event.pointerId, offsetX: event.clientX - panel.left, offsetY: event.clientY - panel.top }
-          event.currentTarget.setPointerCapture(event.pointerId)
-        }}
-        onPointerMove={(event) => {
-          const active = drag.current
-          if (active?.pointerId === event.pointerId) moveTo(event.clientX - active.offsetX, event.clientY - active.offsetY)
-        }}
-        onLostPointerCapture={() => { drag.current = null }}
-        onKeyDown={(event) => {
-          const shifts: Record<string, Point> = { ArrowLeft: { x: -24, y: 0 }, ArrowRight: { x: 24, y: 0 }, ArrowUp: { x: 0, y: -24 }, ArrowDown: { x: 0, y: 24 } }
-          const shift = shifts[event.key]
-          const panel = panelRef.current?.getBoundingClientRect()
-          if (!shift || !panel) return
-          event.preventDefault()
-          moveTo(panel.left + shift.x, panel.top + shift.y)
-        }}><Move size={17} aria-hidden="true" />保存した仕切書画像</button></h2>
-      <button className="secondary-button" type="button" aria-label="画像を閉じる" onClick={onClose}><X size={18} />閉じる</button>
-    </div>
-    {failed ? <div className="notice error" role="alert">画像を表示できませんでした。閉じてから「画像を表示」をもう一度押してください。</div>
-      : url ? <PurchaseStatementImageViewer key={url} url={url} onError={onError} /> : <div className="empty-state" role="status">画像を読み込んでいます...</div>}
-  </section>
 }

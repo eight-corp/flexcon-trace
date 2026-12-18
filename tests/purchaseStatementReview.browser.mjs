@@ -6,6 +6,29 @@ import { purchaseStatementDatabase, applyCurrentPurchaseStatementReviewMigration
 
 const root = path.resolve('dist')
 
+async function openStatementImageTab(page, link) {
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), link.click()])
+  await tab.waitForURL(/statement-image\.html/)
+  const image = tab.locator('#statement')
+  await image.waitFor({ state: 'visible' })
+  const dimensions = await image.evaluate(element => ({
+    width: element.getBoundingClientRect().width,
+    height: element.getBoundingClientRect().height,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    naturalWidth: element.naturalWidth,
+    fit: getComputedStyle(element).objectFit,
+    hasOpener: window.opener !== null,
+  }))
+  assert.ok(dimensions.naturalWidth > 0)
+  assert.equal(dimensions.fit, 'contain')
+  assert.equal(dimensions.width, dimensions.viewportWidth)
+  assert.equal(dimensions.height, dimensions.viewportHeight)
+  assert.equal(dimensions.hasOpener, false)
+  assert.equal(await page.getByRole('dialog', { name: '保存した仕切書画像', exact: true }).count(), 0)
+  return tab
+}
+
 async function checkTouchImageZoom(page, popup) {
   const viewport = popup.getByRole('region', { name: '仕切書画像の表示範囲' })
   const image = popup.getByRole('img', { name: '保存した仕切書' })
@@ -91,6 +114,7 @@ try {
       await context.route('**/*', route => route.abort())
       await context.route('https://purchase-review.test/**', route => {
         const pathname = new URL(route.request().url()).pathname
+        if (pathname === '/fixture-image.jpg') return route.fulfill({ body: Buffer.from(imageUrl.split(',')[1], 'base64'), contentType: 'image/jpeg' })
         const file = path.join(root, pathname === '/' ? 'index.html' : pathname)
         return fs.existsSync(file) ? route.fulfill({ path: file, contentType: { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css' }[path.extname(file)] || 'application/octet-stream' }) : route.fulfill({ status: 404, body: '' })
       })
@@ -154,7 +178,7 @@ try {
           body = { imagePath: `${args.statementId}/original.jpg` }
         } else if (name === 'purchase-statement-image' && args.action === 'signed-url') {
           imageRequests++
-          body = { signedUrl: imageUrl }
+          body = { signedUrl: 'https://purchase-review.test/fixture-image.jpg' }
         }
         else { errors.push(`Unexpected function: ${name}`); body = {} }
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) })
@@ -344,13 +368,9 @@ try {
       await readerEditor.getByRole('img', { name: '仕切書の原画像', exact: true }).waitFor()
       assert.equal(imageRequests, 1)
       assert.equal(await reader.getByRole('dialog', { name: '保存した仕切書画像', exact: true }).count(), 0)
-      await detailImage.click()
-      const readerPopup = reader.getByRole('dialog', { name: '保存した仕切書画像', exact: true })
-      await readerPopup.getByRole('img', { name: '保存した仕切書', exact: true }).waitFor()
+      const readerImageTab = await openStatementImageTab(reader, detailImage)
       assert.equal(imageRequests, 2)
-      await reader.keyboard.press('Escape')
-      await readerPopup.waitFor({ state: 'detached' })
-      assert.equal(await detailImage.evaluate((button) => document.activeElement === button), true)
+      await readerImageTab.close()
       reader.once('dialog', prompt => prompt.dismiss())
       await readerEditor.getByRole('button', { name: '削除', exact: true }).click()
       await readerEditor.getByLabel('仕入先', { exact: true }).fill('撮影者が修正した仕入先')
@@ -427,73 +447,21 @@ try {
       else assert.ok(preview.y + preview.height <= fields.y, 'mobile preview is above statement information')
       assert.ok(lines.y >= Math.max(fields.y + fields.height, preview.y + preview.height), 'item table is below image and information')
       if (process.env.QA_ARTIFACTS) await dialog.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-detail-layout-${width}.png`) })
-      await editorImage.click()
-      const reviewPopup = reviewer.getByRole('dialog', { name: '保存した仕切書画像', exact: true })
-      const popupImage = reviewPopup.getByRole('img', { name: '保存した仕切書', exact: true })
-      await popupImage.waitFor()
-      assert.equal(await popupImage.evaluate((image) => image.decode().then(() => image.naturalWidth > 0)), true)
+      const reviewImageTab = await openStatementImageTab(reviewer, editorImage)
       assert.equal(imageRequests, 4)
-      if (width === 390) {
-        await checkTouchImageZoom(reviewer, reviewPopup)
-      } else {
-        assert.equal(await reviewPopup.evaluate(panel => getComputedStyle(panel).position), 'fixed')
-        assert.equal(await quantity.inputValue(), '2')
-        const zoomIn = reviewPopup.getByRole('button', { name: '画像を拡大', exact: true })
-        const zoomOut = reviewPopup.getByRole('button', { name: '画像を縮小', exact: true })
-        await zoomIn.waitFor()
-        assert.equal(await zoomOut.isEnabled(), false)
-        const fitWidth = (await popupImage.boundingBox()).width
-        await zoomIn.click()
-        assert.ok((await popupImage.boundingBox()).width > fitWidth * 1.4)
-        await reviewPopup.getByText('150%', { exact: true }).waitFor()
-        const scrollPosition = await reviewPopup.getByRole('region', { name: '仕切書画像の表示範囲' }).evaluate((area) => {
-          area.scrollLeft = area.scrollWidth
-          return area.scrollLeft
-        })
-        assert.ok(scrollPosition > 0)
-        await zoomOut.click()
-        await reviewPopup.getByText('100%', { exact: true }).waitFor()
-        assert.ok(Math.abs((await popupImage.boundingBox()).width - fitWidth) < 2)
-        await zoomIn.click()
-        await reviewPopup.getByRole('button', { name: '全体表示', exact: true }).click()
-        await reviewPopup.getByText('100%', { exact: true }).waitFor()
-      }
-      await reviewPopup.getByRole('button', { name: '画像を閉じる', exact: true }).click()
-      await reviewPopup.waitFor({ state: 'detached' })
+      const originalImage = reviewImageTab.locator('#statement')
+      await originalImage.click()
+      assert.equal(await originalImage.evaluate(element => element.getBoundingClientRect().width), await originalImage.evaluate(element => element.naturalWidth))
+      await originalImage.press('Enter')
+      assert.equal(await originalImage.evaluate(element => element.getBoundingClientRect().width), await reviewImageTab.evaluate(() => window.innerWidth))
+      await reviewer.bringToFront()
       await dialog.waitFor()
       assert.equal(await quantity.inputValue(), '2')
-      await editorImage.click()
-      await reviewPopup.waitFor()
-      const moveHandle = reviewPopup.getByRole('button', { name: '画像ウィンドウを移動', exact: true })
-      const initialPanel = await reviewPopup.boundingBox()
-      const handleBounds = await moveHandle.boundingBox()
-      const start = { x: Math.round(handleBounds.x + handleBounds.width / 2), y: Math.round(handleBounds.y + handleBounds.height / 2) }
-      const end = { x: start.x - (width === 390 ? 45 : 180), y: start.y + 440 }
-      if (width === 390) {
-        const cdp = await reviewer.context().newCDPSession(reviewer)
-        try {
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x - 12, y: start.y + 40 }] })
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] })
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-        } finally { await cdp.detach() }
-      } else {
-        await reviewer.mouse.move(start.x, start.y)
-        await reviewer.mouse.down()
-        await reviewer.mouse.move(end.x, end.y, { steps: 8 })
-        await reviewer.mouse.up()
-      }
-      await reviewer.waitForFunction(({x, y}) => {
-        const panel = document.querySelector('.purchase-statement-floating-image').getBoundingClientRect()
-        return panel.x < x && panel.y > y + 100
-      }, initialPanel, { timeout: 5000 })
       const supplier = dialog.getByLabel('仕入先', { exact: true })
       await supplier.click()
       await supplier.fill('画像を見ながら修正した仕入先')
       assert.equal(await supplier.inputValue(), '画像を見ながら修正した仕入先')
-      assert.equal(await reviewPopup.isVisible(), true)
-      await reviewPopup.getByRole('button', { name: '画像を閉じる', exact: true }).click()
-      await reviewPopup.waitFor({ state: 'detached' })
+      assert.equal(reviewImageTab.isClosed(), false)
       const amount = items.locator('td[data-label="金額"] input')
       assert.equal(await amount.inputValue(), '2,000')
       const tax = dialog.getByLabel('消費税額', { exact: true })
@@ -510,17 +478,11 @@ try {
       assert.equal((await dialog.getByRole('alert').allTextContents()).join(' '), '保管先倉庫を選択してください。')
       await dialog.getByRole('alert').filter({ hasText: '保管先倉庫を選択してください。' }).waitFor()
       await dialog.getByLabel('保管先倉庫', { exact: true }).selectOption(statementWarehouseId)
-      await editorImage.click()
-      await reviewPopup.waitFor()
       const confirmButton = dialog.getByRole('button', { name: '確認して確定', exact: true })
-      if (width === 390) {
-        await confirmButton.scrollIntoViewIfNeeded()
-        const confirmBounds = await confirmButton.boundingBox()
-        for (let step = 0; step < 20; step++) await moveHandle.press(confirmBounds.y < 450 ? 'ArrowDown' : 'ArrowUp')
-      }
       await confirmButton.click()
       await dialog.waitFor({ state: 'detached' })
-      await reviewPopup.waitFor({ state: 'detached' })
+      assert.equal(reviewImageTab.isClosed(), false)
+      await reviewImageTab.close()
       await reviewer.getByRole('status').filter({ hasText: '仕切書を確認し、確定しました' }).waitFor()
       await reviewer.getByRole('button', { name: '101', exact: true }).waitFor()
       const confirmedRow = reviewer.locator('.purchase-statement-overview tbody:not(.purchase-statement-pending-rows)').filter({ has: reviewer.getByRole('button', { name: '100', exact: true }) })
@@ -547,10 +509,8 @@ try {
       if (width === 1440) assert.ok(confirmedPreview.x + confirmedPreview.width <= confirmedFields.x)
       else assert.ok(confirmedPreview.y + confirmedPreview.height <= confirmedFields.y)
       if (process.env.QA_ARTIFACTS) await confirmedDetail.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-confirmed-layout-${width}.png`) })
-      await confirmedDetail.locator('button.purchase-statement-file-link').click()
-      await reviewPopup.getByRole('img', { name: '保存した仕切書', exact: true }).waitFor()
-      await reviewPopup.getByRole('button', { name: '画像を閉じる', exact: true }).click()
-      await reviewPopup.waitFor({ state: 'detached' })
+      const confirmedImageTab = await openStatementImageTab(reviewer, confirmedDetail.locator('button.purchase-statement-file-link'))
+      await confirmedImageTab.close()
       await reviewer.getByRole('button', { name: '編集', exact: true }).click()
       const confirmedEditor = reviewer.getByRole('region', { name: '仕切書を編集', exact: true })
       const confirmedTotal = confirmedEditor.locator('.purchase-statement-common label').filter({ hasText: '税込合計金額' }).locator('input')

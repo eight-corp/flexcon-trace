@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>仕切書画像</title>
+    <style>
+      html, body { margin: 0; min-height: 100%; background: #242424; color: #fff; }
+      body { overflow: hidden; font-family: sans-serif; }
+      img { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+      img[hidden], p[hidden] { display: none; }
+      p { padding: 16px; }
+      body.original-size { overflow: auto; }
+      .original-size img { position: static; display: block; width: auto; height: auto; max-width: none; margin: 0 auto; cursor: zoom-out; }
+      .original-size img[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <p id="status" role="status">画像を読み込んでいます...</p>
+    <img id="statement" alt="仕切書の原画像" referrerpolicy="no-referrer" tabindex="0" role="button" aria-label="仕切書の原画像（原寸表示に切り替え）" hidden>
+    <script>
+      const image = document.getElementById('statement')
+      const status = document.getElementById('status')
+
+      function toggleImageSize() {
+        const originalSize = document.body.classList.toggle('original-size')
+        image.setAttribute('aria-label', originalSize ? '仕切書の原画像（画面に合わせる）' : '仕切書の原画像（原寸表示に切り替え）')
+        if (!originalSize) window.scrollTo(0, 0)
+      }
+
+      image.addEventListener('click', toggleImageSize)
+      image.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          toggleImageSize()
+        }
+      })
+
+      image.addEventListener('load', () => {
+        status.hidden = true
+        image.hidden = false
+      })
+      image.addEventListener('error', () => {
+        image.hidden = true
+        status.hidden = false
+        status.textContent = '画像を表示できませんでした。仕切書の詳細画面から開き直してください。'
+      })
+
+      try {
+        const imageUrl = new URL(decodeURIComponent(location.hash.slice(1)))
+        if (imageUrl.protocol !== 'https:') throw new Error('Invalid image URL')
+        image.src = imageUrl.href
+      } catch {
+        status.textContent = '仕切書の詳細画面から画像を開いてください。'
+      }
+    </script>
+  </body>
+</html>
