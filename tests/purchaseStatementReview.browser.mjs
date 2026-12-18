@@ -150,7 +150,7 @@ try {
             assert.equal((await db.query('select status from flexcon_purchase_statement_jobs where id=$1', [args.p_job_id])).rows[0].status, 'failed')
             dismissedJobs.add(args.p_job_id)
             body = null
-          } else if (['flexcon_retry_purchase_statement_job', 'flexcon_list_purchase_statement_master', 'flexcon_list_purchase_statements', 'flexcon_list_pending_purchase_statements', 'flexcon_submit_purchase_statement', 'flexcon_find_purchase_statement_by_number', 'flexcon_confirm_purchase_statement', 'flexcon_save_purchase_statement', 'flexcon_save_pending_purchase_statement', 'flexcon_delete_pending_purchase_statement'].includes(name)) {
+          } else if (['flexcon_retry_purchase_statement_job', 'flexcon_list_purchase_statement_master', 'flexcon_save_purchase_statement_master_group', 'flexcon_list_purchase_statements', 'flexcon_list_pending_purchase_statements', 'flexcon_submit_purchase_statement', 'flexcon_find_purchase_statement_by_number', 'flexcon_confirm_purchase_statement', 'flexcon_save_purchase_statement', 'flexcon_save_pending_purchase_statement', 'flexcon_delete_pending_purchase_statement'].includes(name)) {
             if (name === 'flexcon_list_pending_purchase_statements' && actor === 'reviewer' && onPendingRefresh) {
               await new Promise(resolve => {
                 resumePendingRefresh = resolve
@@ -583,6 +583,76 @@ try {
       assert.equal(await confirmedDetail.getByRole('button', { name: '編集', exact: true }).count(), 0)
       assert.equal(await confirmedDetail.getByRole('button', { name: '削除', exact: true }).count(), 0)
       const admin = await createPage('admin')
+      const orderNames = ['にんにくC2L', 'にんにくAL', 'にんにくB2L', 'あきたこまち', 'にんにくA2L']
+      for (const name of orderNames) await rpc('admin', 'flexcon_save_purchase_statement_master', {
+        p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
+        p_product_category_id: null, p_is_variety_rice: false,
+      })
+      await selectStatementTab(admin, 'マスタ')
+      const productMaster = admin.locator('.purchase-statement-product-master')
+      const sourceHandle = productMaster.getByRole('button', { name: `${orderNames[0]}をドラッグして並び替え`, exact: true })
+      const targetHandle = productMaster.getByRole('button', { name: `${orderNames[4]}をドラッグして並び替え`, exact: true })
+      await sourceHandle.waitFor()
+      await targetHandle.scrollIntoViewIfNeeded()
+      await sourceHandle.scrollIntoViewIfNeeded()
+      const sourceBox = await sourceHandle.boundingBox()
+      const targetBox = await targetHandle.boundingBox()
+      const start = { x: sourceBox.x + sourceBox.width / 2, y: sourceBox.y + sourceBox.height / 2 }
+      const end = { x: targetBox.x + targetBox.width / 2, y: targetBox.y + targetBox.height - 2 }
+      if (width === 390) {
+        const cdp = await admin.context().newCDPSession(admin)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await cdp.detach()
+      } else {
+        await admin.mouse.move(start.x, start.y)
+        await admin.mouse.down()
+        await admin.mouse.move(end.x, end.y, { steps: 12 })
+        await admin.mouse.up()
+      }
+      const names = async () => (await productMaster.locator('tbody tr td:nth-child(2) input').evaluateAll(inputs => inputs.map(input => input.value))).filter(name => orderNames.includes(name))
+      assert.deepEqual(await names(), [...orderNames.slice(1), orderNames[0]])
+      const saveProductOrder = productMaster.getByRole('button', { name: '変更を保存', exact: true })
+      await saveProductOrder.click()
+      await admin.getByRole('status').filter({ hasText: '変更をまとめて保存しました' }).waitFor()
+      await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
+      const savedNames = async () => (await db.query("select name from flexcon_purchase_statement_master_values where value_type='product' order by sort_order")).rows.map(row => row.name).filter(name => orderNames.includes(name))
+      assert.deepEqual(await savedNames(), [...orderNames.slice(1), orderNames[0]])
+      await productMaster.getByRole('button', { name: '五十音順で並べ替え' }).click()
+      const sortedNames = [...orderNames].sort(new Intl.Collator('ja', { numeric: true, sensitivity: 'base' }).compare)
+      assert.deepEqual(await names(), sortedNames)
+      await saveProductOrder.click()
+      await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
+      assert.deepEqual(await savedNames(), sortedNames)
+      if (width === 1440) {
+        const extraNames = Array.from({ length: 24 }, (_, index) => `移動確認商品${index + 1}`)
+        for (const name of extraNames) await rpc('admin', 'flexcon_save_purchase_statement_master', {
+          p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
+          p_product_category_id: null, p_is_variety_rice: false,
+        })
+        await selectStatementTab(admin, '仕切書一覧')
+        await selectStatementTab(admin, 'マスタ')
+        const lastHandle = productMaster.getByRole('button', { name: `${extraNames.at(-1)}をドラッグして並び替え`, exact: true })
+        await lastHandle.waitFor()
+        await sourceHandle.scrollIntoViewIfNeeded()
+        const box = await sourceHandle.boundingBox()
+        await admin.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await admin.mouse.down()
+        await admin.mouse.move(box.x + box.width / 2, 889, { steps: 10 })
+        await admin.waitForFunction(name => {
+          const button = Array.from(document.querySelectorAll('.product-master-drag-handle')).find(element => element.getAttribute('aria-label') === name)
+          return button && button.getBoundingClientRect().bottom < innerHeight
+        }, `${extraNames.at(-1)}をドラッグして並び替え`)
+        const lastBox = await lastHandle.boundingBox()
+        await admin.mouse.move(lastBox.x + lastBox.width / 2, lastBox.y + lastBox.height - 2)
+        await admin.mouse.up()
+        const lastProduct = productMaster.locator('tbody tr td:nth-child(2) input').last()
+        assert.equal(await lastProduct.inputValue(), orderNames[0])
+        await saveProductOrder.click()
+        await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
+        assert.equal((await db.query("select name from flexcon_purchase_statement_master_values where value_type='product' order by sort_order desc limit 1")).rows[0].name, orderNames[0])
+      }
       await selectStatementTab(admin, '仕切書一覧')
       await admin.getByRole('button', { name: '100', exact: true }).click()
       await admin.getByRole('button', { name: '編集', exact: true }).click()

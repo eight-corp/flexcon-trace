@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { FunctionsFetchError, FunctionsRelayError } from '@supabase/supabase-js'
-import { ArrowLeft, Camera, Check, ChevronDown, ChevronUp, FileImage, Keyboard, Pencil, Plus, RefreshCw, Save, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Camera, Check, ChevronDown, ChevronUp, FileImage, GripVertical, Keyboard, Pencil, Plus, RefreshCw, Save, Search, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseCropYearInput, JapaneseDateInput } from './JapaneseDateInput'
@@ -10,6 +10,8 @@ import { statementInvoiceExemptionErrors, statementReviewWarnings } from '../../
 type Mode = 'reader' | 'list' | 'master'
 type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void }
 type SourceType = 'camera' | 'manual'
+type ProductDrop = { sourceId: string; targetId: string; after: boolean }
+type ProductDrag = ProductDrop & { pointerId: number; clientY: number; table: HTMLTableElement; frame: number }
 type TaxTreatment = '' | 'exclusive' | 'inclusive'
 type StatementFilters = {
   from: string
@@ -405,6 +407,12 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const cameraRef = useRef<HTMLInputElement>(null)
   const [statements, setStatements] = useState<StoredStatement[]>([])
   const [masters, setMasters] = useState<MasterValue[]>([])
+  const productDrag = useRef<ProductDrag | null>(null)
+  const [productDrop, setProductDrop] = useState<ProductDrop | null>(null)
+  useEffect(() => () => {
+    if (productDrag.current) cancelAnimationFrame(productDrag.current.frame)
+    productDrag.current = null
+  }, [])
   const [mastersLoaded, setMastersLoaded] = useState(false)
   const [masterDrafts, setMasterDrafts] = useState<Record<MasterType, string>>({ recipient: '', origin: '', product: '', category: '', storage_location: '', customer: '' })
   const [productCategoryId, setProductCategoryId] = useState('')
@@ -1024,10 +1032,13 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     const { error } = type === 'recipient'
       ? await supabase.rpc('flexcon_save_purchase_statement_recipient_group', { p_worker_id: workerId, p_items: rows })
       : await supabase.rpc('flexcon_save_purchase_statement_master_group', { p_worker_id: workerId, p_value_type: type, p_items: rows })
-    setBusy(false)
-    if (error) return setNotice({ type: 'error', text: error.message })
+    if (error) {
+      setBusy(false)
+      return setNotice({ type: 'error', text: error.message })
+    }
     setNotice({ type: 'success', text: `${masterLabels[type]}の変更をまとめて保存しました。` })
     await loadMasters()
+    setBusy(false)
   }
 
   const moveMaster = (item: MasterValue, direction: -1 | 1) => {
@@ -1041,6 +1052,86 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       ;[reordered[index], reordered[targetIndex]] = [reordered[targetIndex], reordered[index]]
       let nextIndex = 0
       return current.map((candidate) => candidate.value_type === item.value_type ? reordered[nextIndex++] : candidate)
+    })
+  }
+
+  const reorderProducts = (reorder: (items: MasterValue[]) => MasterValue[]) => {
+    if (busy) return
+    setMasters(current => {
+      const products = reorder(current.filter(item => item.value_type === 'product'))
+      let index = 0
+      return current.map(item => item.value_type === 'product' ? products[index++] : item)
+    })
+  }
+
+  const sortProducts = () => {
+    const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
+    reorderProducts(items => items.sort((left, right) => collator.compare(masterNameEdits[left.id] ?? left.name, masterNameEdits[right.id] ?? right.name)))
+  }
+
+  const updateProductDrop = (drag: ProductDrag) => {
+    const rows = Array.from(drag.table.querySelectorAll<HTMLTableRowElement>('tbody tr[data-product-master-id]'))
+    const target = rows.find(row => drag.clientY < row.getBoundingClientRect().bottom) ?? rows.at(-1)
+    if (!target?.dataset.productMasterId) return
+    const bounds = target.getBoundingClientRect()
+    const after = drag.clientY >= bounds.top + bounds.height / 2
+    if (drag.targetId === target.dataset.productMasterId && drag.after === after) return
+    drag.targetId = target.dataset.productMasterId
+    drag.after = after
+    setProductDrop({ sourceId: drag.sourceId, targetId: drag.targetId, after })
+  }
+
+  const scrollProductDrag = () => {
+    const drag = productDrag.current
+    if (!drag) return
+    const top = document.querySelector('.app-top')?.getBoundingClientRect().bottom ?? 0
+    const bottom = window.innerHeight
+    const tableBounds = drag.table.getBoundingClientRect()
+    const distance = drag.clientY < top + 48 && tableBounds.top < top ? -14
+      : drag.clientY > bottom - 48 && tableBounds.bottom > bottom ? 14 : 0
+    if (distance) {
+      window.scrollBy(0, distance)
+      updateProductDrop(drag)
+    }
+    drag.frame = requestAnimationFrame(scrollProductDrag)
+  }
+
+  const startProductDrag = (event: PointerEvent<HTMLButtonElement>, sourceId: string) => {
+    if (busy || productDrag.current || !event.isPrimary || event.button !== 0) return
+    const table = event.currentTarget.closest('table')
+    if (!table) return
+    event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const drag: ProductDrag = { sourceId, targetId: sourceId, after: false, pointerId: event.pointerId, clientY: event.clientY, table, frame: 0 }
+    productDrag.current = drag
+    setProductDrop({ sourceId, targetId: sourceId, after: false })
+    drag.frame = requestAnimationFrame(scrollProductDrag)
+  }
+
+  const moveProductDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    const drag = productDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    drag.clientY = event.clientY
+    updateProductDrop(drag)
+  }
+
+  const endProductDrag = (event: PointerEvent<HTMLButtonElement>, commit: boolean) => {
+    const drag = productDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (commit) moveProductDrag(event)
+    productDrag.current = null
+    cancelAnimationFrame(drag.frame)
+    setProductDrop(null)
+    if (!commit || drag.sourceId === drag.targetId) return
+    reorderProducts(items => {
+      const source = items.find(item => item.id === drag.sourceId)
+      if (!source) return items
+      const remaining = items.filter(item => item.id !== source.id)
+      const targetIndex = remaining.findIndex(item => item.id === drag.targetId)
+      if (targetIndex < 0) return items
+      remaining.splice(targetIndex + (drag.after ? 1 : 0), 0, source)
+      return remaining
     })
   }
 
@@ -1341,9 +1432,9 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           <div className="purchase-statement-master-footer"><form className="purchase-statement-master-add-form" onSubmit={(event) => { event.preventDefault(); void saveMaster(type) }}><input value={masterDrafts[type]} onChange={(event) => setMasterDrafts((current) => ({ ...current, [type]: event.target.value }))} placeholder={`${masterFieldLabels[type]}を入力`} aria-label={masterFieldLabels[type]} required />{type === 'recipient' && <input value={recipientSurnameDraft} onChange={(event) => setRecipientSurnameDraft(event.target.value)} placeholder="名字（画像照合用）" aria-label="担当者の名字" required />}<button className="secondary-button" disabled={busy}><Plus size={17} />追加</button></form><button className="primary-button" type="button" onClick={() => void saveMasterGroup(type)} disabled={busy || items.length === 0}><Save size={17} />変更を保存</button></div>
         </section>
       })}
-      <section className="section-band purchase-statement-product-master"><div className="purchase-statement-master-heading"><h2>在庫商品管理</h2></div><div className="purchase-statement-master-table-wrap product"><table className="purchase-statement-master-table product"><thead><tr><th>種別</th><th>品名</th><th>くず米</th><th>並び順</th><th>削除</th></tr></thead><tbody>{masters.filter((item) => item.value_type === 'product').map((item, index, items) => {
+      <section className="section-band purchase-statement-product-master"><div className="purchase-statement-master-heading"><h2>在庫商品管理</h2><button className="secondary-button" type="button" onClick={sortProducts} disabled={busy || masters.filter(item => item.value_type === 'product').length < 2}>五十音順で並べ替え</button></div><p className="product-master-order-help">つまみを上下にドラッグして並び替え、「変更を保存」で確定します。</p><div className="purchase-statement-master-table-wrap product"><table className="purchase-statement-master-table product"><thead><tr><th>種別</th><th>品名</th><th>くず米</th><th>並び順</th><th>削除</th></tr></thead><tbody>{masters.filter((item) => item.value_type === 'product').map((item, index, items) => {
         const settings = productEdits[item.id] ?? { categoryId: item.product_category_id ?? '', isVarietyRice: item.is_variety_rice }
-        return <tr key={item.id}><td><select value={settings.categoryId} onChange={(event) => setProductEdits((current) => ({ ...current, [item.id]: { ...settings, categoryId: event.target.value } }))} aria-label={`${item.name}の種別`}><option value="">種別未設定</option>{categoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></td><td><input value={masterNameEdits[item.id] ?? item.name} onChange={(event) => setMasterNameEdits((current) => ({ ...current, [item.id]: event.target.value }))} aria-label={`${item.name}の名称`} /></td><td><label className="checkbox-field compact"><input type="checkbox" checked={settings.isVarietyRice} onChange={(event) => setProductEdits((current) => ({ ...current, [item.id]: { ...settings, isVarietyRice: event.target.checked } }))} /><span className="visually-hidden">{item.name}をくず米に設定</span></label></td><td><span className="master-order-buttons"><button className="icon-button" type="button" title="上へ移動" aria-label={`${item.name}を上へ移動`} onClick={() => moveMaster(item, -1)} disabled={busy || index === 0}><ChevronUp size={17} /></button><button className="icon-button" type="button" title="下へ移動" aria-label={`${item.name}を下へ移動`} onClick={() => moveMaster(item, 1)} disabled={busy || index === items.length - 1}><ChevronDown size={17} /></button></span></td><td><button className="icon-button delete-icon" type="button" title="削除" aria-label={`${item.name}を削除`} onClick={() => void deleteMaster(item)} disabled={busy}><Trash2 size={17} /></button></td></tr>
+        return <tr key={item.id} data-product-master-id={item.id} className={productDrop?.sourceId === item.id ? 'product-master-dragging' : productDrop?.targetId === item.id ? productDrop.after ? 'product-master-drop-after' : 'product-master-drop-before' : undefined}><td><div className="product-master-category"><button className="icon-button product-master-drag-handle" type="button" title="ドラッグして並び替え" aria-label={`${item.name}をドラッグして並び替え`} disabled={busy || items.length < 2} onPointerDown={event => startProductDrag(event, item.id)} onPointerMove={moveProductDrag} onPointerUp={event => endProductDrag(event, true)} onPointerCancel={event => endProductDrag(event, false)} onLostPointerCapture={event => endProductDrag(event, false)}><GripVertical size={20} aria-hidden="true" /></button><select value={settings.categoryId} onChange={(event) => setProductEdits((current) => ({ ...current, [item.id]: { ...settings, categoryId: event.target.value } }))} aria-label={`${item.name}の種別`}><option value="">種別未設定</option>{categoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></div></td><td><input value={masterNameEdits[item.id] ?? item.name} onChange={(event) => setMasterNameEdits((current) => ({ ...current, [item.id]: event.target.value }))} aria-label={`${item.name}の名称`} /></td><td><label className="checkbox-field compact"><input type="checkbox" checked={settings.isVarietyRice} onChange={(event) => setProductEdits((current) => ({ ...current, [item.id]: { ...settings, isVarietyRice: event.target.checked } }))} /><span className="visually-hidden">{item.name}をくず米に設定</span></label></td><td><span className="master-order-buttons"><button className="icon-button" type="button" title="上へ移動" aria-label={`${item.name}を上へ移動`} onClick={() => moveMaster(item, -1)} disabled={busy || index === 0}><ChevronUp size={17} /></button><button className="icon-button" type="button" title="下へ移動" aria-label={`${item.name}を下へ移動`} onClick={() => moveMaster(item, 1)} disabled={busy || index === items.length - 1}><ChevronDown size={17} /></button></span></td><td><button className="icon-button delete-icon" type="button" title="削除" aria-label={`${item.name}を削除`} onClick={() => void deleteMaster(item)} disabled={busy}><Trash2 size={17} /></button></td></tr>
       })}{masters.every((item) => item.value_type !== 'product') && <tr><td colSpan={5} className="empty-state">登録されていません</td></tr>}</tbody></table></div><div className="purchase-statement-master-footer"><form className="purchase-statement-master-add-form" onSubmit={(event) => { event.preventDefault(); void saveMaster('product') }}><select value={productCategoryId} onChange={(event) => setProductCategoryId(event.target.value)} aria-label="品名の種別"><option value="">種別未設定</option>{categoryOptions.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><input value={masterDrafts.product} onChange={(event) => setMasterDrafts((current) => ({ ...current, product: event.target.value }))} placeholder="品名を入力" required /><label className="checkbox-field"><input type="checkbox" checked={productIsVarietyRice} onChange={(event) => setProductIsVarietyRice(event.target.checked)} />くず米</label><button className="secondary-button" disabled={busy}><Plus size={17} />追加</button></form><button className="primary-button" type="button" onClick={() => void saveMasterGroup('product')} disabled={busy || masters.every((item) => item.value_type !== 'product')}><Save size={17} />変更を保存</button></div></section>
       <section className="section-band purchase-inventory-master"><div className="purchase-statement-master-heading"><h2>仕入在庫管理</h2></div>
         <div className="purchase-statement-master-table-wrap purchase-inventory"><table className="purchase-statement-master-table purchase-inventory"><thead><tr><th>品名</th><th>在庫計上先</th><th>くず米種別</th><th>仕切書キーワード</th><th>並び順</th><th>削除</th></tr></thead><tbody>{purchaseInventoryMasters.map((item, index, items) => {
