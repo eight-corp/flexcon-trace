@@ -319,6 +319,8 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       assert.equal(fallback.issuer, '')
       assert.ok(fallback.warnings.some(warning => warning.includes('No.と登録番号の間')))
       assert.equal(fallback.warnings.some(warning => warning.includes('担当者の名字を担当者マスタで特定できません')), ['', '未登録', 'Reviewer', '久保'].includes(surname))
+      const readValue = surname ? `AI読取値：「${surname}」` : 'AI読取値：判読不能（空欄）'
+      assert.equal(fallback.warnings.some(warning => warning.includes(readValue)), ['', '未登録', 'Reviewer', '久保'].includes(surname))
     }
 
     const manualId = crypto.randomUUID()
