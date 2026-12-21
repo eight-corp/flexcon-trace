@@ -25,21 +25,27 @@ const exempt = (line: ReviewLine) => String(line.product_name ?? '').trim() === 
 const uncertainty = /不明|不鮮明|曖昧|判読(?:できない|不能|困難)|読み取れ(?:ない|ません)|読取り(?:不能|困難)|確認でき(?:ない|ません)|判別(?:できない|不能)/
 const mismatch = /不一致|不整合|一致しない|一致しません|合いません|差額|差異/
 const yen = (value: number) => `${value.toLocaleString('ja-JP', { maximumFractionDigits: 2 })}円`
+export const invoiceWrittenUnreadable = '登録番号欄に記載がありますが、数字を完全に読み取れません。原本を確認してください。'
+export const invoicePresenceUncertain = '登録番号欄への記載の有無を判別できません。原本を確認してください。'
+const invoiceReadIssue = (warnings: unknown) => Array.isArray(warnings)
+  ? warnings.find(warning => warning === invoiceWrittenUnreadable || warning === invoicePresenceUncertain) as string | undefined
+  : undefined
 
 function normalizedInvoiceNumber(value: unknown) {
   const text = typeof value === 'string' ? value.normalize('NFKC').trim() : ''
   return /^(?:なし|無し|未登録|未記載|空欄|[-ー―]+)$/.test(text) ? '' : text
 }
 
-export function statementInvoiceExemptionErrors(invoiceNumber: unknown, lines: ReviewLine[]): string[] {
+export function statementInvoiceExemptionErrors(invoiceNumber: unknown, lines: ReviewLine[], warnings?: unknown): string[] {
   const invoice = normalizedInvoiceNumber(invoiceNumber)
   const invoiceDigits = invoice.replace(/\D/g, '').length
   const exemptionRows = lines.filter(exempt)
   if (invoice) {
     if (invoiceDigits !== 13) return [`インボイス番号の数字が${invoiceDigits}桁です（13桁必要）。原本を確認してください。`]
+    if (!/^T\d{13}$/i.test(invoice)) return ['インボイス番号がTと13桁の数字の形式になっていません。原本を確認してください。']
     return exemptionRows.length > 0 ? ['インボイス番号がある仕切書に免税明細が含まれています。原本を確認してください。'] : []
   }
-  if (exemptionRows.length === 0) return ['インボイス番号が空欄の仕切書は免税額の入力が必須です。原本の免税行を確認してください。']
+  if (exemptionRows.length === 0) return [invoiceReadIssue(warnings) ?? 'インボイス番号が空欄の仕切書は免税額の入力が必須です。原本の免税行を確認してください。']
   return lines.flatMap((line, index) => exempt(line) && (numeric(line.amount) ?? 0) >= 0
     ? [`${index + 1}行目の免税額をマイナス金額で入力してください。`] : [])
 }
@@ -64,6 +70,10 @@ export function statementReviewWarnings(info: ReviewInformation): string[] {
   const warnings: string[] = []
 
   for (const warning of raw) {
+    if (warning === invoiceWrittenUnreadable || warning === invoicePresenceUncertain) {
+      if (invoiceDigits !== 13) warnings.push(warning)
+      continue
+    }
     const retained: string[] = []
     let suppressed = false
     for (const sentence of warning.split(/(?<=[。！？])|\r?\n/).map(part => part.trim()).filter(Boolean)) {
@@ -96,7 +106,7 @@ export function statementReviewWarnings(info: ReviewInformation): string[] {
     if (retained.length) warnings.push(retained.join(''))
   }
 
-  const invoiceErrors = statementInvoiceExemptionErrors(info.invoiceNumber, info.lines)
+  const invoiceErrors = statementInvoiceExemptionErrors(info.invoiceNumber, info.lines, raw)
 
   for (const [index, line] of info.lines.entries()) {
     const product = String(line.product_name ?? '').trim()
@@ -123,8 +133,9 @@ export function statementReviewWarnings(info: ReviewInformation): string[] {
   // there is an unresolved total, not evidence of its actual amount.
   if (exemptionMentioned && exemptionRows.length === 0) {
     if (total == null || tax == null || Math.abs(recordedTotal + tax - total) >= 0.5) {
-      if (!invoice) invoiceErrors[0] = '免税の読取情報がありますが免税明細がありません。登録番号が空欄のため、免税額を原本で確認してください。'
-      else warnings.push('免税の読取情報がありますが免税明細がありません。原本の免税行と税込合計金額を確認してください。')
+      if (!invoice) {
+        if (!invoiceReadIssue(raw)) invoiceErrors[0] = '免税の読取情報がありますが免税明細がありません。登録番号が空欄のため、免税額を原本で確認してください。'
+      } else warnings.push('免税の読取情報がありますが免税明細がありません。原本の免税行と税込合計金額を確認してください。')
     }
   }
   return [...new Set([...warnings, ...invoiceErrors])]

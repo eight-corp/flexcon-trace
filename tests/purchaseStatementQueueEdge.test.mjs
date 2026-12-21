@@ -41,6 +41,8 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const objects = new Map(), tasks = [], calls = [], logs = []
     let handler, failPayload = true, providerFailure, failSave = false
     let documentRecipient = ' Ｒｅｖｉｅｗｅｒ '
+    let documentInvoiceStatus = 'blank'
+    let documentInvoiceNumber = ''
     let documentIssuer = '見本仕入先'
     const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
     const fetchMock = async (input, options = {}) => {
@@ -66,7 +68,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
           { product_name: '（1c.16k）' },
           { ...item, origin: '', crop_year: '', product_name: '（1c.16k）', quantity: 36, unit: 'kg' },
         ]
-        const result = taxOnly ? { tax_treatment: 'inclusive' } : { ...validHeader('EDGE'), invoice_number: '', document_recipient: documentRecipient,
+        const result = taxOnly ? { tax_treatment: 'inclusive' } : { ...validHeader('EDGE'), invoice_number: documentInvoiceNumber, invoice_number_status: documentInvoiceStatus, document_recipient: documentRecipient,
           document_addressee: '見本宛先株式会社', issuer: documentIssuer,
           exemption_amounts: providerFailure === 'no-lines' ? [] : [30],
           lines: providerFailure === 'no-lines' ? [] : lines, warnings: ['確認事項'] }
@@ -134,6 +136,15 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     assert.deepEqual(reviewWarnings({ ...correctExemption, invoiceNumber: 'Ｔ１２３４５６７８９０１２' }), ['インボイス番号の数字が12桁です（13桁必要）。原本を確認してください。'])
     assert.deepEqual(reviewWarnings({ ...correctExemption, invoiceNumber: 'T1234567890123' }), ['インボイス番号がある仕切書に免税明細が含まれています。原本を確認してください。'])
     assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [], invoiceNumber: 'T1234567890123', totalAmount: 20000 }), [])
+    const writtenUnreadable = warningExports.invoiceWrittenUnreadable
+    const uncertainPresence = warningExports.invoicePresenceUncertain
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [writtenUnreadable], totalAmount: 20000 }), [writtenUnreadable])
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [uncertainPresence], totalAmount: 20000 }), [uncertainPresence])
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [writtenUnreadable], invoiceNumber: 'T1234567890123', totalAmount: 20000 }), [])
+    assert.deepEqual(Array.from(warningExports.statementInvoiceExemptionErrors('', [regularLine], [writtenUnreadable])), [writtenUnreadable])
+    const invoiceFormatWarning = 'インボイス番号がTと13桁の数字の形式になっていません。原本を確認してください。'
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [], invoiceNumber: 'X1234567890123', totalAmount: 20000 }), [invoiceFormatWarning])
+    assert.deepEqual(reviewWarnings({ ...missingExemption, warnings: [], invoiceNumber: 'T１２３O４５６', totalAmount: 20000 }), ['インボイス番号の数字が6桁です（13桁必要）。原本を確認してください。'])
     assert.deepEqual(reviewWarnings({ ...correctExemption, lines: [regularLine, { ...exemptionLine, amount: null }], warnings: [] }), ['2行目の免税額をマイナス金額で入力してください。'])
     assert.deepEqual(reviewWarnings({ ...correctExemption, invoiceNumber: 'T1234567890123', lines: [{ ...regularLine, amount: 19000 }], warnings: [informational[2]] }), ['1行目の金額が数量×単価（20,000円）と一致しません。原本を確認してください。'])
     assert.deepEqual(reviewWarnings({ ...correctExemption, warnings: ['仕入先を特定できません。原本の右上、No.と登録番号の間の手書き行を確認してください。'] }), ['仕入先を特定できません。原本の右上、No.と登録番号の間の手書き行を確認してください。'])
@@ -232,6 +243,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const schema = statementRequest.generationConfig.responseSchema
     assert.ok(schema.required.includes('document_recipient'))
     assert.ok(schema.required.includes('exemption_amounts'))
+    assert.ok(schema.required.includes('invoice_number_status'))
     assert.ok(schema.properties.lines.items.required.includes('written_product_name'))
     assert.equal(Object.hasOwn(schema.properties.lines.items.properties, 'package_type'), false)
     assert.equal(schema.properties.lines.items.required.includes('package_type'), false)
@@ -324,5 +336,21 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const statementId = await rpc('reviewer', 'flexcon_confirm_purchase_statement', confirmation)
     assert.equal(await rpc('reviewer', 'flexcon_confirm_purchase_statement', confirmation), statementId)
     assert.equal((await db.query('select package_type from public.flexcon_purchase_statement_items where statement_id=$1', [statementId])).rows[0].package_type, '')
+    for (const [status, warning] of [['written', writtenUnreadable], ['uncertain', uncertainPresence]]) {
+      documentInvoiceStatus = status
+      const analysis = await engineExports.analyzePurchaseStatement(enqueue.image)
+      assert.ok(analysis.statement.warnings.includes(warning))
+      assert.equal(analysis.statement.invoice_number, '')
+    }
+    documentInvoiceStatus = 'written'
+    for (const [number, warning] of [['T12O34', 'インボイス番号の数字が4桁です（13桁必要）。原本を確認してください。'], ['X1234567890123', invoiceFormatWarning]]) {
+      documentInvoiceNumber = number
+      const analysis = await engineExports.analyzePurchaseStatement(enqueue.image)
+      assert.equal(analysis.statement.invoice_number, number)
+      assert.ok(analysis.statement.warnings.includes(warning))
+      const payload = queueExports.reviewPayload(analysis.statement)
+      assert.equal(payload.header.invoice_number, number)
+      assert.ok(payload.warnings.includes(warning))
+    }
   } finally { await db.close() }
 })

@@ -1,4 +1,4 @@
-import { statementReviewWarnings } from '../_shared/statement-review-warnings.ts'
+import { invoicePresenceUncertain, invoiceWrittenUnreadable, statementReviewWarnings } from '../_shared/statement-review-warnings.ts'
 
 const allowedOrigins = new Set([
   'https://eight-corp.github.io',
@@ -180,7 +180,7 @@ async function generateStatement(
             { text: '仕切書全体の画像:' },
             { inlineData: { mimeType, data: imageBase64 } },
             ...(headerRegionBase64 ? [
-              { text: '右上を拡大した補助画像。No.（№）の下、「登録番号」の印刷文字とTで始まる番号の上にある、下線に沿った手書きの横一行が仕入先。欄名の印刷がなくても、その行の氏名・会社名だけを一文字ずつ確認する。登録番号の数字が近接・重複していても氏名に連結しない。行全体が写っていなければ全体画像で位置を確認する:' },
+              { text: '右上を拡大した補助画像。No.（№）の下、「登録番号」の印刷文字とTで始まる番号の上にある、下線に沿った手書きの横一行が仕入先。欄名の印刷がなくても、その行の氏名・会社名だけを一文字ずつ確認する。登録番号の数字が近接・重複していても氏名に連結しない。登録番号の記載の有無と数字も、罫線に重なる筆跡を含めて最後の桁まで確認する。欄全体が写っていなければ全体画像や金額見出しの拡大画像を参照する:' },
               { inlineData: { mimeType, data: headerRegionBase64 } },
             ] : []),
             ...(taxRegionBase64 ? [
@@ -279,6 +279,7 @@ const responseSchema = {
     tax_amount: { type: 'NUMBER' },
     total_amount: { type: 'NUMBER' },
     invoice_number: { type: 'STRING' },
+    invoice_number_status: { type: 'STRING' },
     exemption_amounts: { type: 'ARRAY', items: { type: 'NUMBER' } },
     lines: {
       type: 'ARRAY',
@@ -299,7 +300,7 @@ const responseSchema = {
     },
     warnings: { type: 'ARRAY', items: { type: 'STRING' } },
   },
-  required: ['statement_date', 'document_number', 'document_recipient', 'document_addressee', 'issuer', 'payment_method', 'tax_treatment', 'tax_rate', 'tax_amount', 'total_amount', 'invoice_number', 'exemption_amounts', 'lines', 'warnings'],
+  required: ['statement_date', 'document_number', 'document_recipient', 'document_addressee', 'issuer', 'payment_method', 'tax_treatment', 'tax_rate', 'tax_amount', 'total_amount', 'invoice_number', 'invoice_number_status', 'exemption_amounts', 'lines', 'warnings'],
 }
 
 function validateStatementIssuer(statement: Record<string, unknown>) {
@@ -534,7 +535,8 @@ const prompt = `
 - tax_rate: 明細表の下にある「税率」欄の記入値をパーセントの数値で返す（10%なら10）。見えなければ0。
 - tax_amount: 明細表の下、「消費税額等」の右に記入された税額を数値で返す。税込合計金額の欄や計算による推定値は使わない。見えなければ0。
 - total_amount: 明細表の下、右側の「税込合計金額」欄に記入された最終金額を返す。直上の「合計」行や消費税額等の欄とは別に読む。見えなければ0。
-- invoice_number: 右上の仕入先名の下、「登録番号」に続くTから始まる番号を、数字の順序を変えずに読む。右上のNo.は使わない。番号の記載がない場合は空文字とし、確認事項にしない。一部が判読できない場合は数字を補わず、実際に読めた文字だけを返す。数字の桁数が13桁に不足する場合は確認事項とする。
+- invoice_number: 右上の仕入先名の下、「登録番号」欄に実際に記入されている文字・数字を、その順序のまま読み取る。Tから始まらない、13桁に足りない、余分な文字がある場合も、読めた文字列をそのまま返す。形式を整えるために文字や数字を補ったり、読めた情報を空文字にしたりしない。右上のNo.は使わない。筆跡が罫線や金額列の見出しに重なる場合も確認する。欄が明らかに空欄、または一文字も判読できない場合だけ空文字とする。桁数と形式の不正はシステムで確認する。
+- invoice_number_status: 登録番号欄に文字や数字の筆跡が実際にあれば、番号を判読できない場合もwrittenを返す。欄全体が見えており明らかに空欄の場合だけblank。欄が切れている、光や画質の影響で記載の有無を確認できない場合はuncertain。番号を読み取れないことを、記載がないことと同一視しない。
 
 明細項目:
 - 基本は、印刷された表の1行を1明細として上から順番に返す。
@@ -615,6 +617,11 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
       }
     }
     validateStatementTax(statement)
+    const invoiceDigits = typeof statement.invoice_number === 'string' ? statement.invoice_number.normalize('NFKC').replace(/\D/g, '').length : 0
+    const invoiceWarning = statement.invoice_number_status === 'written' && invoiceDigits < 13 ? invoiceWrittenUnreadable
+      : statement.invoice_number_status === 'uncertain' && invoiceDigits === 0 ? invoicePresenceUncertain : ''
+    if (invoiceWarning) statement.warnings = [...(Array.isArray(statement.warnings) ? statement.warnings : []), invoiceWarning]
+    delete statement.invoice_number_status
     statement.warnings = statementReviewWarnings({
       warnings: statement.warnings, invoiceNumber: statement.invoice_number, lines: statement.lines as Record<string, unknown>[],
       productMasterNames: Array.isArray(body.productMasterNames) ? productMasterNames : undefined,

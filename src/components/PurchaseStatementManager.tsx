@@ -308,7 +308,7 @@ function editorReviewLines(editor: Editor) {
 }
 
 function statementRequiredFieldError(editor: Editor) {
-  return statementInvoiceExemptionErrors(editor.header.invoiceNumber, editorReviewLines(editor))[0] ?? ''
+  return statementInvoiceExemptionErrors(editor.header.invoiceNumber, editorReviewLines(editor), editor.warnings)[0] ?? ''
 }
 
 function withCalculatedTotal(editor: Editor): Editor {
@@ -389,7 +389,7 @@ async function resizePhoto(file: File) {
     }
 
     const [headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, lowerDetailRegionBase64] = await Promise.all([
-      cropRegion(0.45, 0.02, 0.53, 0.27, 1600, 1_700_000),
+      cropRegion(0.45, 0.02, 0.55, 0.40, 1800, 2_000_000),
       cropRegion(0.6, 0.27, 0.38, 0.16, 1400, 1_400_000, 'grayscale(1) contrast(1.5)'),
       cropRegion(0.02, 0.7, 0.58, 0.22, 1200, 1_400_000),
       cropRegion(0.05, 0.3, 0.9, 0.43, 2200, 3_000_000),

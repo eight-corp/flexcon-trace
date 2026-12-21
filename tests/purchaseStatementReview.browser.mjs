@@ -250,10 +250,11 @@ try {
           await image.decode()
           return [image.naturalWidth, image.naturalHeight]
         }
-        return { full: await decode(input.imageBase64), recipient: await decode(input.recipientRegionBase64) }
+        return { full: await decode(input.imageBase64), recipient: await decode(input.recipientRegionBase64), header: await decode(input.headerRegionBase64) }
       }, enqueueAttempts[1].image)
       assert.deepEqual(imageDimensions.full, [3200, 1333])
       assert.equal(imageDimensions.recipient[0], 2000)
+      assert.deepEqual(imageDimensions.header, [1800, 545])
       assert.equal(await reader.getByText('今回の受付：1件', { exact: true }).count(), 1)
       assert.equal(await reader.locator('.purchase-statement-editor').count(), 0)
       assert.equal((await db.query('select count(*)::int as n from flexcon_purchase_statements')).rows[0].n, 1)
@@ -713,8 +714,12 @@ try {
         await admin.waitForFunction(() => !document.querySelector('.purchase-statement-product-master .primary-button')?.disabled)
         assert.equal((await db.query("select name from flexcon_purchase_statement_master_values where value_type='product' order by sort_order desc limit 1")).rows[0].name, orderNames[0])
       }
-      if (width === 390) await admin.evaluate(() => window.scrollTo(0, 0))
-      await selectStatementTab(admin, '仕切書一覧')
+      if (width === 390) {
+        await admin.evaluate(() => window.scrollTo(0, 0))
+        const navigation = await showStatementNavigation(admin)
+        await navigation.getByRole('button', { name: '仕切書一覧', exact: true }).press('Enter')
+        await navigation.waitFor({ state: 'hidden' })
+      } else await selectStatementTab(admin, '仕切書一覧')
       await admin.getByRole('button', { name: '100', exact: true }).click()
       await admin.getByRole('button', { name: '編集', exact: true }).click()
       const confirmedEditor = admin.getByRole('region', { name: '仕切書を編集', exact: true })
