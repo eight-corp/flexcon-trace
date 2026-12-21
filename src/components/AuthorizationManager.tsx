@@ -15,6 +15,12 @@ const PRINT_COLUMNS: InspectionDocument[] = ['grading_notice', 'inspection_ledge
 const LIST_PRINT_COLUMNS = AUTHORIZATION_COLUMNS.filter(({ key }) => (
   ['authorization_no', 'full_name', 'address', 'phone', 'crop_type', 'notes'].includes(key)
 ))
+const RECEIPT_PRINT_FIELDS = ['authorization_received', 'seed_purchase_slip', 'farming_plan'] as const
+const isReceiptPrintField = (key: AuthorizationColumn): key is typeof RECEIPT_PRINT_FIELDS[number] =>
+  RECEIPT_PRINT_FIELDS.some((field) => field === key)
+const LIST_PRINT_COLUMNS_WITH_RECEIPTS = AUTHORIZATION_COLUMNS.filter(({ key }) =>
+  isReceiptPrintField(key) || LIST_PRINT_COLUMNS.some((column) => column.key === key)
+)
 
 type Props = {
   workerId: string
@@ -193,6 +199,8 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const [version, setVersion] = useState(0)
   const [printCounts, setPrintCounts] = useState<Record<string, InspectionPrintCounts> | null | undefined>(null)
   const [printTarget, setPrintTarget] = useState<{ record: AuthorizationRecord; kind: InspectionDocument } | null>(null)
+  const [printReceipts, setPrintReceipts] = useState(false)
+  const listPrintColumns = printReceipts ? LIST_PRINT_COLUMNS_WITH_RECEIPTS : LIST_PRINT_COLUMNS
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
@@ -642,7 +650,13 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       <div className="page-heading"><p>登録済みの委任状情報を確認・更新します。</p></div>
 
       <div className="authorization-actions-row">
-        <button className="secondary-button" type="button" disabled={filtered.length === 0} onClick={() => window.print()}><Printer size={16} aria-hidden="true" />一覧をA4印刷</button>
+        <div className="authorization-print-options">
+          <button className="secondary-button" type="button" disabled={filtered.length === 0 || (printReceipts && pendingFlags.size > 0)} onClick={() => window.print()}><Printer size={16} aria-hidden="true" />一覧をA4印刷</button>
+          <div className="calendar-mode-control">
+            <span>受領状況も印刷</span>
+            <ToggleSwitch checked={printReceipts} label="受領状況も印刷" onChange={() => setPrintReceipts((current) => !current)} />
+          </div>
+        </div>
         <button className={onlyWithInspection ? "primary-button" : "secondary-button"} type="button" aria-pressed={onlyWithInspection} disabled={!inspectionTargetAuthorizationIds && !onlyWithInspection} onClick={toggleInspectionFilter}><Filter size={16} />検査記録ありのみ</button>
         <button className="secondary-button" type="button" title="一覧の絞り込みをクリア" disabled={!hasColumnFilters} onClick={() => onListStateChange((current) => ({ ...current, columnFilters: {}, textFilters: {} }))}><FilterX size={16} />絞り込み解除</button>
         {isAdmin && <input
@@ -788,15 +802,15 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         </table>
         {filtered.length === 0 && <div className="empty-state">委任状情報がありません</div>}
       </div>
-      {createPortal(<section className="authorization-print-sheet" aria-label="委任状一覧の印刷用紙">
+      {createPortal(<section className={`authorization-print-sheet${printReceipts ? ' with-receipts' : ''}`} aria-label="委任状一覧の印刷用紙">
         <style media="print">{'@page { margin: 10mm; }'}</style>
         <h1>委任状一覧</h1>
         <p>{filtered.length.toLocaleString()}件</p>
         <table>
-          <colgroup>{LIST_PRINT_COLUMNS.map(({ key }) => <col key={key} className={key} />)}</colgroup>
-          <thead><tr>{LIST_PRINT_COLUMNS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
+          <colgroup>{listPrintColumns.map(({ key }) => <col key={key} className={key} />)}</colgroup>
+          <thead><tr>{listPrintColumns.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
           <tbody>{filtered.map((record) => <tr key={record.id}>
-            {LIST_PRINT_COLUMNS.map(({ key }) => <td key={key}>{authorizationColumnValue(record, key)}</td>)}
+            {listPrintColumns.map(({ key }) => <td key={key} className={isReceiptPrintField(key) ? 'receipt-status-cell' : undefined}>{isReceiptPrintField(key) ? (record[key] ? '受領済' : '未受領') : authorizationColumnValue(record, key)}</td>)}
           </tr>)}</tbody>
         </table>
       </section>, document.body)}

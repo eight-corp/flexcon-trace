@@ -10,7 +10,8 @@ const records = Array.from({ length: 160 }, (_, index) => {
   return {
     id: `00000000-0000-0000-0000-${String(number).padStart(12, '0')}`,
     authorization_no: String(number), full_name: `${number % 3 ? 'Producer' : 'Other'} ${number}`,
-    seed_purchase_slip: false, farming_plan: false, address: 'Test address',
+    authorization_received: number % 2 === 0,
+    seed_purchase_slip: number % 4 === 0, farming_plan: false, address: 'Test address',
     prefecture: '青森県', municipality: 'Test town', phone: null,
     crop_type: null, feed_rice_variety: null, notes: null,
   }
@@ -126,6 +127,18 @@ try {
       assert.equal(await printSheet.locator('input, button').count(), 0)
       await page.getByRole('button', { name: '一覧をA4印刷', exact: true }).click()
       assert.equal(await page.evaluate(() => window.printCalls), 1)
+      const receiptsSwitch = page.getByRole('switch', { name: '受領状況も印刷', exact: true })
+      assert.equal(await receiptsSwitch.getAttribute('aria-checked'), 'false')
+      await receiptsSwitch.click()
+      assert.deepEqual(await printSheet.locator('thead th').allTextContents(), [
+        '№', '氏名', '委任状受領', '種子購入伝票', '営農計画書', '住所', '電話番号', '農作物の種類', '備考',
+      ])
+      assert.deepEqual(await printSheet.locator('tbody tr').first().locator('.receipt-status-cell').allTextContents(), ['受領済', '受領済', '未受領'])
+      assert.deepEqual(await printSheet.locator('tbody td:first-child').allTextContents(), expectedNumbers)
+      await page.getByRole('button', { name: '一覧をA4印刷', exact: true }).click()
+      assert.equal(await page.evaluate(() => window.printCalls), 2)
+      await receiptsSwitch.click()
+      assert.equal(await printSheet.locator('thead th').count(), 6)
 
       const roundTrip = async () => {
         const cell = dataRows.nth(25).locator('.authorization-name')
@@ -234,6 +247,12 @@ try {
             'Page ' + (index + 1) + ' must be A4 ' + orientation + ', got ' + width + ' × ' + height)
         }
       }
+      await page.emulateMedia({ media: "screen" })
+      await receiptsSwitch.click()
+      await page.emulateMedia({ media: "print" })
+      const receiptPdf = await PDFDocument.load(await page.pdf({ format: 'A4', preferCSSPageSize: true }))
+      assert.ok(receiptPdf.getPageCount() >= 3)
+      assert.equal(await printSheet.locator('thead th').count(), 9)
       await page.emulateMedia({ media: "screen" })
       assert.deepEqual(errors, [])
       if (process.env.QA_ARTIFACTS) {
