@@ -59,7 +59,7 @@ export function TableColumnFilter({ label, values, selectedValues, onChange, tex
     }
     const closeOnScroll = (event: Event) => {
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return
-      if (menuRef.current?.contains(document.activeElement)) {
+      if (menuRef.current?.contains(document.activeElement) || buttonRef.current === document.activeElement) {
         placeMenu()
         return
       }

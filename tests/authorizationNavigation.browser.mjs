@@ -13,7 +13,7 @@ const records = Array.from({ length: 160 }, (_, index) => {
     authorization_received: number % 2 === 0,
     seed_purchase_slip: number % 4 === 0, farming_plan: false, address: 'Test address',
     prefecture: '青森県', municipality: 'Test town', phone: null,
-    crop_type: null, feed_rice_variety: null, notes: null,
+    crop_type: null, feed_rice_variety: null, notes: number === 1 ? '書類確認が必要' : null,
   }
 })
 const purchased = records.filter(record => Number(record.authorization_no) % 2 === 0)
@@ -107,6 +107,13 @@ try {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
         await trigger.click()
       }
+      assert.equal(await dataRows.first().locator('.authorization-notes').textContent(), '書類確認が必要')
+      await openFilter('備考')
+      await page.getByRole('searchbox', { name: '備考を文字で絞り込む', exact: true }).fill('書類確認')
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await numbers(), ['1'])
+      await page.getByRole('button', { name: '絞り込み解除', exact: true }).click()
+      assert.equal(await dataRows.count(), records.length)
       await openFilter('氏名')
       await page.getByRole('searchbox', { name: '氏名を文字で絞り込む', exact: true }).fill('Producer')
       await page.keyboard.press('Escape')
