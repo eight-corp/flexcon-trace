@@ -13,14 +13,14 @@ import { InspectionDocumentDialog } from './InspectionDocumentDialog'
 
 const PRINT_COLUMNS: InspectionDocument[] = ['grading_notice', 'inspection_ledger']
 const LIST_PRINT_COLUMNS = AUTHORIZATION_COLUMNS.filter(({ key }) => (
-  ['authorization_no', 'full_name', 'address', 'phone', 'crop_type'].includes(key)
-)).concat(AUTHORIZATION_COLUMNS.filter(({ key }) => key === 'notes'))
+  ['authorization_no', 'full_name', 'address', 'phone', 'crop_type', 'notes'].includes(key)
+))
 const RECEIPT_PRINT_FIELDS = ['authorization_received', 'seed_purchase_slip', 'farming_plan'] as const
 const isReceiptPrintField = (key: AuthorizationColumn): key is typeof RECEIPT_PRINT_FIELDS[number] =>
   RECEIPT_PRINT_FIELDS.some((field) => field === key)
 const LIST_PRINT_COLUMNS_WITH_RECEIPTS = AUTHORIZATION_COLUMNS.filter(({ key }) =>
-  isReceiptPrintField(key) || (key !== 'notes' && LIST_PRINT_COLUMNS.some((column) => column.key === key))
-).concat(AUTHORIZATION_COLUMNS.filter(({ key }) => key === 'notes'))
+  isReceiptPrintField(key) || LIST_PRINT_COLUMNS.some((column) => column.key === key)
+)
 
 type Props = {
   workerId: string
@@ -692,7 +692,6 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               <tr className={`authorization-data-row ${inspectionTargetAuthorizationIds?.has(record.id) ? 'authorization-inspection-target' : ''}`} title={inspectionTargetAuthorizationIds?.has(record.id) ? '検査対象の米穀あり' : undefined} key={record.id} onClick={(event) => openInspections(record, event)}>
                 <td className="authorization-no">{record.authorization_no}</td>
                 <td className="authorization-name">{record.full_name}</td>
-                <td className="authorization-notes">{record.notes ?? ''}</td>
                 <td className="authorization-purchase-cell">{authorizationColumnValue(record, 'purchase_status', inspectionTargetAuthorizationIds)}</td>
                 <td className="flag-cell">
                   <ToggleSwitch
@@ -731,6 +730,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 <td>{record.phone ?? ''}</td>
                 <td>{record.crop_type ?? ''}</td>
                 <td>{record.feed_rice_variety ?? ''}</td>
+                <td className="authorization-notes">{record.notes ?? ''}</td>
                 <td className="authorization-register-cell">
                   <div className="authorization-row-actions">
                     <button className="icon-button" type="button"
@@ -754,7 +754,6 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
             <tr className="authorization-new-row" key="new-authorization">
               <td className="authorization-no">{rowInput('authorization_no')}</td>
               <td className="authorization-name">{rowInput('full_name')}</td>
-              <td>{rowInput('notes')}</td>
               <td className="authorization-purchase-cell" />
               <td className="flag-cell">
                 <ToggleSwitch
@@ -784,6 +783,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               <td>{rowInput('phone', 'tel')}</td>
               <td>{rowInput('crop_type')}</td>
               <td>{rowInput('feed_rice_variety')}</td>
+              <td>{rowInput('notes')}</td>
               <td className="authorization-register-cell">
                 <button
                   className="icon-button authorization-row-save"

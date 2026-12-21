@@ -4,7 +4,6 @@ import { matchesFilterText } from './tableFilters.ts'
 export const AUTHORIZATION_COLUMNS = [
   { key: 'authorization_no', label: '№' },
   { key: 'full_name', label: '氏名' },
-  { key: 'notes', label: '備考' },
   { key: 'purchase_status', label: '仕入れ' },
   { key: 'authorization_received', label: '委任状受領' },
   { key: 'seed_purchase_slip', label: '種子購入伝票' },
@@ -15,6 +14,7 @@ export const AUTHORIZATION_COLUMNS = [
   { key: 'phone', label: '電話番号' },
   { key: 'crop_type', label: '農作物の種類' },
   { key: 'feed_rice_variety', label: '飼料用米の品種' },
+  { key: 'notes', label: '備考' },
 ] as const
 
 export type AuthorizationColumn = (typeof AUTHORIZATION_COLUMNS)[number]['key']
