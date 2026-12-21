@@ -410,6 +410,12 @@ try {
       const pendingRow = (number) => combinedTable.locator('tbody').filter({ has: reader.getByRole('button', { name: number, exact: true }) })
       await pendingRow('100').waitFor()
       assert.equal(await combinedTable.locator('th').first().textContent(), '状態')
+      assert.equal(await combinedTable.locator('th').last().textContent(), '№')
+      const recordId101 = [...jobNumbers.entries()].find(([, number]) => number === '101')[0]
+      const numberCell101 = pendingRow('101').locator('tr').first().locator('td').last()
+      assert.equal(await numberCell101.textContent(), recordId101)
+      assert.equal(await numberCell101.getAttribute('rowspan'), '2')
+      assert.equal(await pendingRow('LEGACY').locator('tr').first().locator('td').last().textContent(), legacyId)
       assert.equal(await pendingRow('100').locator('td').first().textContent(), '確認待ち')
       assert.equal(await pendingRow('LEGACY').locator('td').first().textContent(), '')
       assert.equal(await combinedTable.getByText('免税', { exact: true }).count(), 0)
@@ -635,6 +641,7 @@ try {
       assert.equal(await confirmedRow.locator('td').first().textContent(), '')
       assert.equal(await reviewer.getByRole('button', { name: '100', exact: true }).count(), 1)
       const result = (await db.query("select s.*, d.confirmed_by_worker_id from flexcon_purchase_statements s join flexcon_purchase_statement_drafts d on d.confirmed_statement_id=s.id where s.document_number='100'")).rows[0]
+      assert.equal(await confirmedRow.locator('tr').first().locator('td').last().textContent(), result.id)
       assert.equal(result.created_by_worker_id, 'reader')
       assert.equal(result.confirmed_by_worker_id, 'reviewer')
       assert.equal(Number(result.total_amount), 2450.5)
