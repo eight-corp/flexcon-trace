@@ -112,9 +112,6 @@ type PurchaseInventoryMaster = {
   name: string
   inventory_product_id: string
   inventory_product_name: string
-  scrap_type_product_id: string | null
-  scrap_type_product_name: string
-  is_scrap_rice?: boolean
   statement_keywords: string[]
   sort_order: number
 }
@@ -180,10 +177,9 @@ function RicePurchaseSummary({ statements, masters, purchaseMasters }: { stateme
 type PurchaseInventoryEdit = {
   name: string
   inventoryProductId: string
-  isScrapRice: boolean
   keywords: string
 }
-const emptyPurchaseInventoryEdit: PurchaseInventoryEdit = { name: '', inventoryProductId: '', isScrapRice: false, keywords: '' }
+const emptyPurchaseInventoryEdit: PurchaseInventoryEdit = { name: '', inventoryProductId: '', keywords: '' }
 type DuplicateStatement = { id: string; document_number: string; statement_date: string; issuer: string }
 type CaptureJob = { id: string; status: 'uploading' | 'queued' | 'processing' | 'succeeded' | 'failed' | 'cancelled'; reader_id: string; reader_name: string; created_at: string; attempts: number; error: string; document_number: string }
 type PhotoUpload = { jobId: string; image: Awaited<ReturnType<typeof resizePhoto>> & { productMasterNames: string[]; originMasterNames: string[] } }
@@ -1288,7 +1284,6 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     setPurchaseInventoryDraft(item ? {
       name: item.name,
       inventoryProductId: item.inventory_product_id,
-      isScrapRice: item.is_scrap_rice ?? Boolean(item.scrap_type_product_id),
       keywords: item.statement_keywords.join('、'),
     } : emptyPurchaseInventoryEdit)
     window.scrollTo(0, 0)
@@ -1303,7 +1298,6 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       p_item_id: purchaseInventoryEditId === 'new' ? null : purchaseInventoryEditId,
       p_name: purchaseInventoryDraft.name.trim(),
       p_inventory_product_id: purchaseInventoryDraft.inventoryProductId,
-      p_is_scrap_rice: purchaseInventoryDraft.isScrapRice,
       p_statement_keywords: keywords,
     })
     setBusy(false)
@@ -1578,15 +1572,15 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           <label>品名<input value={purchaseInventoryDraft.name} onChange={event => setPurchaseInventoryDraft(current => ({ ...current, name: event.target.value }))} required /></label>
           <label>在庫計上先
             <span className="purchase-inventory-search"><Search size={17} /><input aria-label="在庫商品を検索" placeholder="種別・品名で絞り込み" value={purchaseInventorySearch} onChange={event => setPurchaseInventorySearch(event.target.value)} /></span>
-            <span className="purchase-inventory-destination">
-              <select aria-label="在庫計上先" value={purchaseInventoryDraft.inventoryProductId} onChange={event => setPurchaseInventoryDraft(current => ({ ...current, inventoryProductId: event.target.value }))} required>
-                <option value="">在庫商品を選択してください</option>
-                {filteredInventoryProducts.map(product => <option key={product.id} value={product.id}>{product.product_category_name ? product.product_category_name + ' / ' + product.name : product.name}</option>)}
-              </select>
-              <span className="purchase-inventory-unit" aria-label="在庫計上先の単位">{selectedInventoryProduct?.unit || '未設定'}</span>
-            </span>
+            <select aria-label="在庫計上先" value={purchaseInventoryDraft.inventoryProductId} onChange={event => setPurchaseInventoryDraft(current => ({ ...current, inventoryProductId: event.target.value }))} required>
+              <option value="">在庫商品を選択してください</option>
+              {filteredInventoryProducts.map(product => <option key={product.id} value={product.id}>{product.product_category_name ? product.product_category_name + ' / ' + product.name : product.name}</option>)}
+            </select>
           </label>
-          <div className="purchase-inventory-switch"><span>くず米種別</span><button className="toggle-switch" type="button" role="switch" aria-label="くず米種別" aria-checked={purchaseInventoryDraft.isScrapRice} onClick={() => setPurchaseInventoryDraft(current => ({ ...current, isScrapRice: !current.isScrapRice }))}><span /></button><span>{purchaseInventoryDraft.isScrapRice ? 'ON' : 'OFF'}</span></div>
+          <div className="purchase-inventory-properties">
+            <span>単位 <span aria-label="在庫計上先の単位">{selectedInventoryProduct?.unit || '未設定'}</span></span>
+            <span>くず米種別 <span aria-label="在庫計上先のくず米種別">{selectedInventoryProduct ? selectedInventoryProduct.is_variety_rice ? 'ON' : 'OFF' : '未設定'}</span></span>
+          </div>
           <label>仕切書キーワード<textarea rows={4} required value={purchaseInventoryDraft.keywords} onChange={event => setPurchaseInventoryDraft(current => ({ ...current, keywords: event.target.value }))} placeholder="読取り対象のキーワードを改行または「、」で区切って入力" /></label>
           <div className="modal-actions">
             <button className="primary-button" type="submit" disabled={busy}><Save size={17} />{purchaseInventoryEditId === 'new' ? '登録' : '更新'}</button>
@@ -1596,16 +1590,16 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         </form> : <>
           <p className="product-master-order-help">つまみを上下にドラッグして並び替えます。並び順は自動保存されます。</p>
           <div className="purchase-statement-master-table-wrap"><table className="purchase-statement-master-table purchase-inventory-list">
-            <thead><tr><th>種別</th><th>品名</th><th>くず米種別</th></tr></thead>
+            <thead><tr><th>種別</th><th>品名</th><th>単位</th><th>くず米種別</th></tr></thead>
             <tbody>{purchaseInventoryMasters.map(item => {
               const destination = masters.find(product => product.id === item.inventory_product_id)
-              const scrap = item.is_scrap_rice ?? Boolean(item.scrap_type_product_id)
               return <tr key={item.id} data-product-master-id={item.id} className={productDrop?.sourceId === item.id ? 'product-master-dragging' : productDrop?.targetId === item.id ? productDrop.after ? 'product-master-drop-after' : 'product-master-drop-before' : undefined} onClick={() => { if (!busy) openPurchaseInventoryEdit(item) }}>
                 <td><div className="product-master-category"><button className="icon-button product-master-drag-handle" type="button" title="ドラッグして並び替え" aria-label={item.name + 'をドラッグして並び替え'} disabled={busy || purchaseInventoryMasters.length < 2} onClick={event => event.stopPropagation()} onPointerDown={event => startProductDrag(event, item.id)} onPointerMove={moveProductDrag} onPointerUp={event => endProductDrag(event, true)} onPointerCancel={event => endProductDrag(event, false)} onLostPointerCapture={event => endProductDrag(event, false)}><GripVertical size={18} /></button>{destination?.product_category_name || '未設定'}</div></td>
                 <td><button type="button" className="purchase-inventory-name" onClick={event => { event.stopPropagation(); openPurchaseInventoryEdit(item) }} disabled={busy}>{item.name}</button></td>
-                <td>{scrap ? 'ON' : 'OFF'}</td>
+                <td>{destination?.unit || '未設定'}</td>
+                <td>{destination ? destination.is_variety_rice ? 'ON' : 'OFF' : '未設定'}</td>
               </tr>
-            })}{purchaseInventoryMasters.length === 0 && <tr><td colSpan={3} className="empty-state">登録されていません</td></tr>}</tbody>
+            })}{purchaseInventoryMasters.length === 0 && <tr><td colSpan={4} className="empty-state">登録されていません</td></tr>}</tbody>
           </table></div>
         </>}
       </section>}

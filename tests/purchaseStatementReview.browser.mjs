@@ -680,7 +680,7 @@ try {
       const [laterCategory, earlierCategory] = categories
       for (const [index, name] of orderNames.entries()) await rpc('admin', 'flexcon_save_purchase_statement_master', {
         p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
-        p_product_category_id: index === 4 ? null : index === 3 ? laterCategory : earlierCategory, p_is_variety_rice: false,
+        p_product_category_id: index === 4 ? null : index === 3 ? laterCategory : earlierCategory, p_is_variety_rice: index === 3,
       })
       await selectStatementTab(admin, 'マスタ管理')
       const masterTabList = admin.getByRole('tablist', { name: 'マスタ管理', exact: true })
@@ -741,6 +741,7 @@ try {
       assert.deepEqual(await names(), [...orderNames.slice(1), orderNames[0]])
       const saveProductOrder = productMaster.getByRole('button', { name: '変更を保存', exact: true })
       await productMaster.getByLabel('あきたこまちの単位', { exact: true }).fill('kg')
+      await productMaster.getByLabel('にんにくALの単位', { exact: true }).fill('箱')
       const clickMasterControl = async control => {
         if (width !== 390) return control.click()
         await control.scrollIntoViewIfNeeded()
@@ -805,7 +806,7 @@ try {
       await masterNavigation.getByRole('tab', { name: '仕入商品管理', exact: true }).press('Enter')
       const purchaseMaster = admin.locator('.purchase-inventory-master')
       await purchaseMaster.locator('thead').waitFor()
-      assert.deepEqual(await purchaseMaster.locator('thead th').allTextContents(), ['種別', '品名', 'くず米種別'])
+      assert.deepEqual(await purchaseMaster.locator('thead th').allTextContents(), ['種別', '品名', '単位', 'くず米種別'])
       for (const name of ['仕入米A', '仕入米B']) {
         await purchaseMaster.getByRole('button', { name: '新規作成', exact: true }).click()
         await purchaseMaster.getByLabel('品名', { exact: true }).fill(name)
@@ -814,13 +815,15 @@ try {
         assert.equal(await destination.locator('option').count(), 2)
         await destination.selectOption({ label: 'か種別 / あきたこまち' })
         assert.equal(await purchaseMaster.getByLabel('在庫計上先の単位').textContent(), 'kg')
-        await purchaseMaster.getByRole('switch', { name: 'くず米種別' }).click()
+        assert.equal(await purchaseMaster.getByLabel('在庫計上先のくず米種別').textContent(), 'ON')
+        assert.equal(await purchaseMaster.getByRole('switch', { name: 'くず米種別' }).count(), 0)
         await purchaseMaster.getByLabel('仕切書キーワード').fill('米A、米B')
         await purchaseMaster.getByRole('button', { name: '登録', exact: true }).click()
         await purchaseMaster.getByRole('button', { name, exact: true }).waitFor()
+        assert.deepEqual(await purchaseMaster.locator('tbody tr').filter({ hasText: name }).locator('td').allTextContents(), ['か種別', name, 'kg', 'ON'])
       }
       await purchaseMaster.getByRole('button', { name: '仕入米A', exact: true }).click()
-      assert.equal(await purchaseMaster.getByRole('switch', { name: 'くず米種別' }).getAttribute('aria-checked'), 'true')
+      assert.equal(await purchaseMaster.getByLabel('在庫計上先のくず米種別').textContent(), 'ON')
       await purchaseMaster.getByLabel('品名', { exact: true }).fill('未保存')
       await purchaseMaster.getByRole('button', { name: 'キャンセル' }).click()
       await purchaseMaster.getByRole('button', { name: '仕入米A', exact: true }).waitFor()
@@ -844,10 +847,19 @@ try {
       await admin.getByRole('status').filter({ hasText: '並び順を保存しました' }).waitFor()
       assert.deepEqual((await db.query('select name from flexcon_purchase_inventory_master order by sort_order')).rows.map(row => row.name), ['仕入米B', '仕入米A'])
       await purchaseMaster.getByRole('button', { name: '仕入米B', exact: true }).click()
-      await purchaseMaster.getByRole('switch', { name: 'くず米種別' }).click()
+      await purchaseMaster.getByLabel('在庫商品を検索').fill('にんにくAL')
+      await purchaseMaster.getByLabel('在庫計上先', { exact: true }).selectOption({ label: 'か種別 / にんにくAL' })
+      assert.equal(await purchaseMaster.getByLabel('在庫計上先の単位').textContent(), '箱')
+      assert.equal(await purchaseMaster.getByLabel('在庫計上先のくず米種別').textContent(), 'OFF')
       await clickMasterControl(purchaseMaster.getByRole('button', { name: '更新', exact: true }))
       await purchaseMaster.getByRole('button', { name: '仕入米B', exact: true }).waitFor()
-      assert.equal((await db.query("select is_scrap_rice from flexcon_purchase_inventory_master where name='仕入米B'")).rows[0].is_scrap_rice, false)
+      assert.deepEqual(await purchaseMaster.locator('tbody tr').filter({ hasText: '仕入米B' }).locator('td').allTextContents(), ['か種別', '仕入米B', '箱', 'OFF'])
+      const linkedPurchaseMasters = await rpc('admin', 'flexcon_list_purchase_inventory_master', { p_worker_id: 'admin' })
+      assert.equal(linkedPurchaseMasters.find(item => item.name === '仕入米B').is_scrap_rice, false)
+      await db.query("update flexcon_purchase_statement_master_values set is_variety_rice=true, unit='袋' where name='にんにくAL'")
+      const refreshedPurchaseMasters = await rpc('admin', 'flexcon_list_purchase_inventory_master', { p_worker_id: 'admin' })
+      assert.equal(refreshedPurchaseMasters.find(item => item.name === '仕入米B').is_scrap_rice, true)
+      assert.equal(refreshedPurchaseMasters.find(item => item.name === '仕入米B').unit, '袋')
       await purchaseMaster.getByRole('button', { name: '仕入米B', exact: true }).click()
       admin.once('dialog', dialog => dialog.accept())
       await clickMasterControl(purchaseMaster.getByRole('button', { name: '削除' }))

@@ -620,10 +620,7 @@
 .purchase-inventory-editor textarea { width: 100%; resize: vertical; font: inherit; }
 .purchase-inventory-search { display: flex; align-items: center; gap: 8px; }
 .purchase-inventory-search input { flex: 1; min-width: 0; }
-.purchase-inventory-destination { display: flex; align-items: center; gap: 10px; }
-.purchase-inventory-destination select { flex: 1; min-width: 0; }
-.purchase-inventory-unit { white-space: nowrap; min-width: 3em; }
-.purchase-inventory-switch { display: flex; align-items: center; gap: 12px; }
+.purchase-inventory-properties { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
 .purchase-inventory-editor .modal-actions { justify-content: flex-start; flex-wrap: wrap; }
 .product-master-order-help { margin: 0; color: var(--muted); font-size: 13px; }
 .product-master-category { display: flex; align-items: center; gap: 4px; }
