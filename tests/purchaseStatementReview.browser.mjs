@@ -66,7 +66,10 @@ async function showStatementNavigation(page) {
 
 async function selectStatementTab(page, name) {
   const navigation = await showStatementNavigation(page)
-  await navigation.getByRole('button', { name, exact: true }).click()
+  if (name === '仕切書一覧') {
+    await navigation.getByRole('button', { name: '仕入情報', exact: true }).click()
+    await navigation.getByRole('tab', { name: '一覧', exact: true }).click()
+  } else await navigation.getByRole('button', { name, exact: true }).click()
   if (await page.locator('.statement-navigation-toggle').isVisible()) {
     if (name === 'マスタ管理') await navigation.getByRole('tablist', { name: 'マスタ管理' }).waitFor()
     else await navigation.waitFor({ state: 'hidden' })
@@ -313,7 +316,7 @@ try {
       assert.equal(await reader.locator('.purchase-statement-editor').count(), 0)
       assert.equal((await db.query('select count(*)::int as n from flexcon_purchase_statements')).rows[0].n, 1)
       const nav = await reader.locator('nav button').allTextContents()
-      assert.equal(nav.indexOf('仕切書一覧'), nav.indexOf('仕切書読込') + 1)
+      assert.equal(nav.indexOf('仕入情報'), nav.indexOf('仕切書読込') + 1)
       assert.equal(nav.includes('確認待ち'), false)
       assert.equal(await reader.locator('.bottom-nav').count(), 0)
       const navigation = reader.getByRole('navigation', { name: 'メインメニュー' })
@@ -330,7 +333,7 @@ try {
         assert.ok(navigationBox.x + navigationBox.width <= mainBox.x)
       }
       const readerTab = navigation.getByRole('button', { name: '仕切書読込', exact: true })
-      const listTab = navigation.getByRole('button', { name: '仕切書一覧', exact: true })
+      const listTab = navigation.getByRole('button', { name: '仕入情報', exact: true })
       assert.equal(await readerTab.getAttribute('aria-current'), 'page')
       assert.ok((await readerTab.boundingBox()).y < (await listTab.boundingBox()).y)
       if (process.env.QA_ARTIFACTS) {
@@ -366,7 +369,7 @@ try {
       await reader.getByRole('button', { name: '画像保存を再試行', exact: true }).waitFor()
       await reader.getByRole('alert').filter({ hasText: '原因：解析用画像を保存先に書き込めませんでした' }).waitFor()
       const pendingNavigation = await showStatementNavigation(reader)
-      assert.equal(await pendingNavigation.getByRole('button', { name: '仕切書一覧', exact: true }).isEnabled(), false)
+      assert.equal(await pendingNavigation.getByRole('button', { name: '仕入情報', exact: true }).isEnabled(), false)
       if (width === 390) {
         await reader.getByRole('button', { name: 'メニューを閉じる', exact: true }).click()
         await pendingNavigation.waitFor({ state: 'hidden' })
@@ -793,7 +796,8 @@ try {
       if (width === 390) {
         await admin.evaluate(() => window.scrollTo(0, 0))
         const navigation = await showStatementNavigation(admin)
-        await navigation.getByRole('button', { name: '仕切書一覧', exact: true }).press('Enter')
+        await navigation.getByRole('button', { name: '仕入情報', exact: true }).press('Enter')
+        await navigation.getByRole('tab', { name: '一覧', exact: true }).press('Enter')
         await navigation.waitFor({ state: 'hidden' })
       } else await selectStatementTab(admin, '仕切書一覧')
       await admin.getByRole('button', { name: '100', exact: true }).click()
@@ -877,6 +881,47 @@ try {
       await reasons.filter({ hasText: '詳しい原因が記録されていません' }).waitFor()
       await reader.getByRole('button', { name: '解析状況を再読込' }).click()
       await otherReaderJob.waitFor({ state: 'detached' })
+      const riceCategory = await rpc('admin', 'flexcon_save_purchase_statement_master', {
+        p_worker_id: 'admin', p_value_id: null, p_value_type: 'category', p_name: '米',
+        p_product_category_id: null, p_is_variety_rice: false,
+      })
+      for (const name of ['青天のへきれき', '仕入実績なし']) {
+        await rpc('admin', 'flexcon_save_purchase_statement_master', {
+          p_worker_id: 'admin', p_value_id: null, p_value_type: 'product', p_name: name,
+          p_product_category_id: riceCategory, p_is_variety_rice: true,
+        })
+      }
+      const purchaseNavigation = await showStatementNavigation(reader)
+      await purchaseNavigation.getByRole('button', { name: '仕入情報', exact: true }).click()
+      const purchaseTabs = purchaseNavigation.getByRole('tablist', { name: '仕入情報' })
+      assert.deepEqual(await purchaseTabs.getByRole('tab').allTextContents(), ['一覧', '新規作成', '合計(米)'])
+      await purchaseTabs.getByRole('tab', { name: '新規作成', exact: true }).click()
+      const manual = reader.locator('.purchase-statement-editor')
+      await manual.waitFor()
+      assert.equal(await reader.locator('input[type=file]').count(), 0)
+      await manual.getByLabel('仕切書№').fill('77777')
+      await manual.getByLabel('担当者').fill('手入力担当者')
+      await manual.getByLabel('仕入先').fill('手入力仕入先')
+      await manual.getByLabel('登録番号（インボイス番号）').fill('T1234567890123')
+      await manual.getByLabel('消費税区分').selectOption('inclusive')
+      const line = manual.locator('tbody tr').first()
+      await line.locator('td[data-label="品名"] input').fill('青天のへきれき')
+      await line.locator('td[data-label="数量"] input').fill('999')
+      await line.locator('td[data-label="単位"] input').fill('本')
+      await line.locator('td[data-label="単価"] input').fill('1000')
+      await manual.getByRole('button', { name: '確認待ちに保存' }).click()
+      await reader.getByRole('status').filter({ hasText: '確認待ちに保存しました' }).waitFor()
+      const summaryNav = await showStatementNavigation(reader)
+      await summaryNav.getByRole('tab', { name: '合計(米)', exact: true }).click()
+      const summary = reader.locator('.rice-purchase-summary')
+      await summary.waitFor()
+      assert.match(await summary.textContent(), /青天のへきれき/)
+      assert.match(await summary.textContent(), /数量.*金額.*単価/s)
+      assert.doesNotMatch(await summary.textContent(), /手入力担当者|999|仕入実績なし|確定後追加/)
+      const viewerNav = await showStatementNavigation(viewer)
+      assert.equal(await viewerNav.getByRole('tab', { name: '新規作成', exact: true }).count(), 0)
+      await viewerNav.getByRole('tab', { name: '合計(米)', exact: true }).click()
+      await viewer.locator('.rice-purchase-summary').waitFor()
       assert.deepEqual(errors, [])
       console.log(`Purchase review workflow passed at ${width}px`)
     } finally {

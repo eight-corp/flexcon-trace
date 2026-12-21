@@ -18,6 +18,12 @@ import type { Worker } from './types'
 import './App.css'
 
 type Tab = 'scan' | 'shipping-record' | 'history' | 'inventory-history' | 'inventory' | 'statement-reader' | 'statement-list' | 'statement-master' | 'authorizations' | 'memos' | 'inspections' | 'master'
+const purchaseInfoTabs = [
+  { id: 'list', label: '一覧' },
+  { id: 'new', label: '新規作成' },
+  { id: 'rice-total', label: '合計(米)' },
+] as const
+type PurchaseInfoTab = typeof purchaseInfoTabs[number]['id']
 
 function isStatementApplication() {
   const params = new URLSearchParams(window.location.search)
@@ -43,6 +49,7 @@ function App() {
   const [statementPhotoPending, setStatementPhotoPending] = useState(false)
   const [statementMenuOpen, setStatementMenuOpen] = useState(false)
   const [statementMasterTab, setStatementMasterTab] = useState<MasterTab>('recipient')
+  const [purchaseInfoTab, setPurchaseInfoTab] = useState<PurchaseInfoTab>('list')
   const [statementMasterBusy, setStatementMasterBusy] = useState(false)
   const statementMenuButtonRef = useRef<HTMLButtonElement>(null)
   const statementNavigationRef = useRef<HTMLElement>(null)
@@ -211,6 +218,11 @@ function App() {
     setStatementMasterTab(next)
     selectStatementTab('statement-master')
   }
+  const selectPurchaseInfoTab = (next: PurchaseInfoTab) => {
+    if (next !== purchaseInfoTab) window.scrollTo(0, 0)
+    setPurchaseInfoTab(next)
+    selectStatementTab('statement-list')
+  }
   const toggleInventoryTabs = () => {
     if (showInventoryTabs && INVENTORY_TABS.includes(tab)) setTab('inspections')
     else if (!showInventoryTabs && !canOperate) setTab('inventory-history')
@@ -264,9 +276,18 @@ function App() {
           {canOperate && <button type="button" className={tab === 'statement-reader' ? 'active' : ''} aria-current={tab === 'statement-reader' ? 'page' : undefined} onClick={() => selectStatementTab('statement-reader')}>
             <Camera size={20} aria-hidden="true" /><span>仕切書読込</span>
           </button>}
-          <button type="button" className={tab === 'statement-list' ? 'active' : ''} aria-current={tab === 'statement-list' ? 'page' : undefined} onClick={() => selectStatementTab('statement-list')} disabled={statementPhotoPending}>
-            <List size={20} aria-hidden="true" /><span>仕切書一覧</span>
+          <button type="button" className={tab === 'statement-list' ? 'active' : ''} aria-current={tab === 'statement-list' ? 'page' : undefined} aria-expanded={tab === 'statement-list'} aria-controls={tab === 'statement-list' ? 'purchase-info-subtabs' : undefined} onClick={() => {
+            if (tab !== 'statement-list') {
+              setPurchaseInfoTab('list')
+              setTab('statement-list')
+              window.scrollTo(0, 0)
+            }
+          }} disabled={statementPhotoPending}>
+            <List size={20} aria-hidden="true" /><span>仕入情報</span><ChevronDown size={15} className="statement-master-parent-chevron" aria-hidden="true" />
           </button>
+          {tab === 'statement-list' && <div className="statement-master-subtabs" id="purchase-info-subtabs" role="tablist" aria-label="仕入情報" aria-orientation="vertical">
+            {purchaseInfoTabs.filter(item => item.id !== 'new' || canOperate).map(item => <button key={item.id} type="button" role="tab" aria-selected={purchaseInfoTab === item.id} className={purchaseInfoTab === item.id ? 'active' : ''} onClick={() => selectPurchaseInfoTab(item.id)}>{item.label}</button>)}
+          </div>}
           {isAdmin && <>
             <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} aria-expanded={tab === 'statement-master'} aria-controls={tab === 'statement-master' ? 'statement-master-subtabs' : undefined} onClick={() => {
               if (statementMenuOpen && tab !== 'statement-master') {
@@ -321,7 +342,7 @@ function App() {
         {!statementApplication && tab === 'inventory-history' && <InventoryManager view="history" workerId={worker.worker_id} workerName={worker.worker_name} canOperate={canOperate} isAdmin={isAdmin} />}
         {!statementApplication && tab === 'inventory' && <InventoryManager view="balance" workerId={worker.worker_id} workerName={worker.worker_name} canOperate={canOperate} isAdmin={isAdmin} />}
         {statementApplication && tab === 'statement-reader' && canOperate && <PurchaseStatementManager mode="reader" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} onPhotoPendingChange={setStatementPhotoPending} />}
-        {statementApplication && tab === 'statement-list' && <PurchaseStatementManager mode="list" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} />}
+        {statementApplication && tab === 'statement-list' && <PurchaseStatementManager key={purchaseInfoTab} mode={purchaseInfoTab} workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} onReturnToList={() => selectPurchaseInfoTab('list')} />}
         {statementApplication && tab === 'statement-master' && isAdmin && <PurchaseStatementManager mode="master" workerId={worker.worker_id} canOperate={canOperate} isAdmin={isAdmin} masterTab={statementMasterTab} onMasterBusyChange={setStatementMasterBusy} />}
         {!statementApplication && tab === 'authorizations' && canOperate && (
           <AuthorizationManager

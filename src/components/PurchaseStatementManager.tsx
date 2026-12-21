@@ -7,8 +7,8 @@ import { JapaneseCropYearInput, JapaneseDateInput } from './JapaneseDateInput'
 import { PurchaseStatementImageViewer } from './PurchaseStatementImageViewer'
 import { statementInvoiceExemptionErrors, statementReviewWarnings } from '../../supabase/functions/_shared/statement-review-warnings'
 
-type Mode = 'reader' | 'list' | 'master'
-type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void; masterTab?: MasterTab; onMasterBusyChange?: (busy: boolean) => void }
+type Mode = 'reader' | 'list' | 'new' | 'rice-total' | 'master'
+type Props = { mode: Mode; workerId: string; canOperate: boolean; isAdmin: boolean; onPhotoPendingChange?: (pending: boolean) => void; masterTab?: MasterTab; onMasterBusyChange?: (busy: boolean) => void; onReturnToList?: () => void }
 type SourceType = 'camera' | 'manual'
 type ProductDrop = { sourceId: string; targetId: string; after: boolean }
 type ProductDrag = ProductDrop & { pointerId: number; clientY: number; table: HTMLTableElement; frame: number }
@@ -116,6 +116,64 @@ type PurchaseInventoryMaster = {
   statement_keywords: string[]
   sort_order: number
 }
+type RiceTotal = { quantity: number; amount: number; incompleteAmount: boolean }
+
+function ricePurchaseTotals(statements: StoredStatement[], masters: MasterValue[], purchaseMasters: PurchaseInventoryMaster[]) {
+  const products = masters.filter(master => master.value_type === 'product' && master.product_category_name?.trim() === '米')
+  const productsByName = new Map(products.map(product => [product.name, product]))
+  const productsById = new Map(products.map(product => [product.id, product]))
+  const purchaseProducts = new Map(purchaseMasters.map(master => [master.name, master.inventory_product_id]))
+  const rows = new Map<string, Map<string, Map<string, RiceTotal>>>()
+  const usedProducts = new Set<string>()
+  for (const statement of statements) {
+    if (statement.pending) continue
+    for (const item of statement.items) {
+      const name = item.product_name?.trim()
+      const product = productsByName.get(name) ?? productsById.get(purchaseProducts.get(name) ?? '')
+      if (!product || item.quantity == null || Number(item.quantity) <= 0) continue
+      const recipient = statement.recipient?.trim() || '未設定'
+      const unit = item.unit?.trim().normalize('NFKC') || '単位未設定'
+      if (!rows.has(recipient)) rows.set(recipient, new Map())
+      const cells = rows.get(recipient)!
+      if (!cells.has(product.id)) cells.set(product.id, new Map())
+      const units = cells.get(product.id)!
+      const total = units.get(unit) ?? { quantity: 0, amount: 0, incompleteAmount: false }
+      total.quantity += Number(item.quantity)
+      if (item.amount == null) total.incompleteAmount = true
+      else total.amount += Number(item.amount)
+      units.set(unit, total)
+      usedProducts.add(product.id)
+    }
+  }
+  return {
+    products: products.filter(product => usedProducts.has(product.id)).sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'ja')),
+    rows: [...rows].sort(([a], [b]) => a.localeCompare(b, 'ja')),
+  }
+}
+
+function RicePurchaseSummary({ statements, masters, purchaseMasters }: { statements: StoredStatement[]; masters: MasterValue[]; purchaseMasters: PurchaseInventoryMaster[] }) {
+  const { products, rows } = useMemo(() => ricePurchaseTotals(statements, masters, purchaseMasters), [statements, masters, purchaseMasters])
+  const metrics = ['数量', '金額', '単価'] as const
+  const format = (value: number) => value.toLocaleString('ja-JP', { maximumFractionDigits: 3 })
+  if (!products.length) return <div className="empty-state">確認済みの米の仕入情報はありません。</div>
+  return <section aria-label="合計(米)">
+    <p className="purchase-statement-list-count">確認済みのみ　単価は数量加重平均（明細金額÷数量）</p>
+    <div className="purchase-statement-table-wrap rice-purchase-summary"><table>
+      <thead><tr><th>担当者</th><th></th>{products.map(product => <th key={product.id}>{product.name}</th>)}</tr></thead>
+      {rows.map(([recipient, cells]) => <tbody key={recipient}>
+        {metrics.map((metric, index) => <tr key={metric}>
+          {index === 0 && <th scope="rowgroup" rowSpan={metrics.length}>{recipient}</th>}
+          <th scope="row">{metric}</th>
+          {products.map(product => <td key={product.id}>
+            {cells.get(product.id) ? [...cells.get(product.id)!].map(([unit, total]) => <div key={unit}>
+              {metric === '数量' ? `${format(total.quantity)} ${unit}` : total.incompleteAmount ? '―' : metric === '金額' ? `${format(total.amount)} 円${cells.get(product.id)!.size > 1 ? ` (${unit})` : ''}` : `${format(total.amount / total.quantity)} 円/${unit}`}
+            </div>) : '―'}
+          </td>)}
+        </tr>)}
+      </tbody>)}
+    </table></div>
+  </section>
+}
 type PurchaseInventoryEdit = {
   name: string
   inventoryProductId: string
@@ -177,6 +235,10 @@ function emptyHeader(): HeaderForm {
 
 function emptyItem(): ItemForm {
   return { cropYear: '', origin: '', productName: '', quantity: '', unit: '', unitPrice: '', amount: '' }
+}
+
+function newManualEditor(): Editor {
+  return { id: null, submissionId: crypto.randomUUID(), pending: false, readerName: '', sourceType: 'manual', header: emptyHeader(), items: [emptyItem()], imageBase64: '', warnings: [] }
 }
 
 function groupedNumber(value: string | number) {
@@ -408,7 +470,7 @@ async function resizePhoto(file: File) {
   }
 }
 
-export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, onPhotoPendingChange, masterTab = 'recipient', onMasterBusyChange }: Props) {
+export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, onPhotoPendingChange, masterTab = 'recipient', onMasterBusyChange, onReturnToList }: Props) {
   const { formatDate: formatJapaneseDate, formatCropYear: formatJapaneseCropYear } = useCalendarMode()
   const currentYear = Number(new Intl.DateTimeFormat('ja-JP-u-ca-gregory', { year: 'numeric', timeZone: 'Asia/Tokyo' }).formatToParts(new Date()).find((part) => part.type === 'year')?.value)
   const dateWarning = '仕切書の日付が現在の年の前後1年を超えています。原画像を確認してください。'
@@ -446,7 +508,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [purchaseInventoryMasters, setPurchaseInventoryMasters] = useState<PurchaseInventoryMaster[]>([])
   const [purchaseInventoryDraft, setPurchaseInventoryDraft] = useState<PurchaseInventoryEdit>({ name: '', inventoryProductId: '', scrapTypeProductId: '', keywords: '' })
   const [purchaseInventoryEdits, setPurchaseInventoryEdits] = useState<Record<string, PurchaseInventoryEdit>>({})
-  const [editor, setEditor] = useState<Editor | null>(null)
+  const [editor, setEditor] = useState<Editor | null>(() => mode === 'new' ? newManualEditor() : null)
   const [selectedStatement, setSelectedStatement] = useState<StoredStatement | null>(null)
   const [duplicateStatement, setDuplicateStatement] = useState<DuplicateStatement | null>(null)
   const [filterDraft, setFilterDraft] = useState<StatementFilters>(emptyStatementFilters)
@@ -458,7 +520,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     onMasterBusyChange(busy)
     return () => onMasterBusyChange(false)
   }, [busy, onMasterBusyChange])
-  const [loadingStatements, setLoadingStatements] = useState(mode === 'list')
+  const [loadingStatements, setLoadingStatements] = useState(mode === 'list' || mode === 'rice-total')
   const [captureRetry, setCaptureRetry] = useState<Editor | null>(null)
   const [captureCount, setCaptureCount] = useState(0)
   const [captureJobs, setCaptureJobs] = useState<CaptureJob[]>([])
@@ -591,7 +653,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- RPC results synchronize this view with Supabase.
-    if (mode === 'list') void loadStatements()
+    if (mode === 'list' || mode === 'rice-total') void loadStatements()
     void loadMasters()
   }, [loadMasters, loadStatements, mode])
 
@@ -631,7 +693,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
 
   const startManual = () => {
     setNotice(null)
-    setEditor({ id: null, submissionId: crypto.randomUUID(), pending: false, readerName: '', sourceType: 'manual', header: emptyHeader(), items: [emptyItem()], imageBase64: '', warnings: [] })
+    setEditor(newManualEditor())
   }
 
   const submitDraft = async (capture: Editor) => {
@@ -648,7 +710,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       if (imageError || !(data as { imagePath?: string } | null)?.imagePath) throw imageError ?? new Error('読取画像を保存できませんでした。')
     }
     setCaptureRetry(null)
-    setEditor(null)
+    setEditor(mode === 'new' ? newManualEditor() : null)
     setCaptureCount((count) => count + 1)
     setNotice({ type: 'success', text: capture.sourceType === 'camera' ? '読み取り成功。確認を依頼してください。' : '確認待ちに保存しました。別の担当者に確認を依頼してください。' })
   }
@@ -900,9 +962,15 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     if (!editor.pending && editor.id && !isAdmin) return
     const calculationError = statementCalculationError(editor) || statementRequiredFieldError(editor)
     if (calculationError) return reportSaveError(calculationError)
-    if (mode === 'reader' && !editor.id) {
+    if ((mode === 'reader' || mode === 'new') && !editor.id) {
+      if (mode === 'new') {
+        if (!editor.header.statementDate) return reportSaveError('日付を入力してください。')
+        if (!editor.header.documentNumber.trim()) return reportSaveError('仕切書№を入力してください。')
+        if (!editor.header.taxTreatment) return reportSaveError('消費税区分を選択してください。')
+        if (editor.items.some(item => !item.productName.trim() || (item.productName.trim() !== '免税' && (!(Number(item.quantity) > 0) || !item.unitPrice.trim() || !(Number(item.unitPrice) >= 0))))) return reportSaveError('明細の品名・数量・単価を確認してください。')
+      }
       setBusy(true)
-      setCaptureRetry(editor)
+      if (mode === 'reader') setCaptureRetry(editor)
       try { await submitDraft(editor) } catch (error) {
         setNotice({ type: 'error', text: error && typeof error === 'object' && 'message' in error ? String(error.message) : '確認待ちに保存できませんでした。' })
       } finally { setBusy(false) }
@@ -1297,7 +1365,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     productMasterNames: mastersLoaded ? suggestions('product') : undefined,
     taxTreatment: editor.header.taxTreatment, taxAmount: editor.header.taxAmount, totalAmount: editor.header.totalAmount,
   }) : []
-  const closeEditor = () => { closeImage(false); setEditor(null); setSelectedStatement(null) }
+  const closeEditor = () => { closeImage(false); setEditor(null); setSelectedStatement(null); if (mode === 'new') onReturnToList?.() }
   const editorForm = editor && <form className="purchase-statement-editor" noValidate onSubmit={(event) => {
     event.preventDefault()
     if (editor.pending) void savePendingChanges()
@@ -1312,7 +1380,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       </div>}
     </div>
     {editor.pending && !canConfirmPending && <div className="notice warning" role="status">読取者本人は確認できません。修正を保存し、別の担当者に確認を依頼してください。</div>}
-    {mode !== 'reader' && notice?.type === 'error' && <div className="notice error" role="alert">{notice.text}</div>}
+    {mode === 'list' && notice?.type === 'error' && <div className="notice error" role="alert">{notice.text}</div>}
     {editorWarnings.length > 0 && <div className="notice warning"><strong>確認が必要な項目</strong>{editorWarnings.map((warning) => <span key={warning}>{warning}</span>)}</div>}
     <section className="purchase-statement-common purchase-statement-card"><h3 className="purchase-statement-card-heading">仕切書情報</h3><div className={`purchase-statement-information-layout${selectedStatement?.image_path ? ' has-preview' : ''}`}>
       {selectedStatement && statementImagePreview(selectedStatement)}
@@ -1404,7 +1472,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const visibleCaptureJobs = captureJobs.filter(job => job.status !== 'succeeded' && job.status !== 'cancelled')
 
   return <div className="purchase-statement-page">
-    <div className="page-heading"><p>{mode === 'reader' ? '仕切書読込み' : mode === 'list' ? selectedStatement ? '仕切書詳細' : '仕切書一覧' : 'マスタ管理'}</p></div>
+    <div className="page-heading"><p>{mode === 'reader' ? '仕切書読込み' : mode === 'list' ? selectedStatement ? '仕切書詳細' : '仕入情報 / 一覧' : mode === 'new' ? '仕入情報 / 新規作成' : mode === 'rice-total' ? '仕入情報 / 合計(米)' : 'マスタ管理'}</p></div>
     {notice && !(mode === 'list' && editor && notice.type === 'error') && <div className={`notice ${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
     {mode === 'reader' && canOperate && <>
       <input ref={cameraRef} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (file) void preparePhoto(file) }} />
@@ -1413,6 +1481,10 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       {captureRetry && !busy && <div className="purchase-statement-retry"><button className="secondary-button" type="button" onClick={() => void retryCapture()}><RefreshCw size={18} />保存を再試行</button></div>}
       {editorForm}
     </>}
+    {mode === 'new' && canOperate && <>
+      {editorForm}
+    </>}
+    {mode === 'rice-total' && (loadingStatements || !mastersLoaded ? <div className="empty-state">集計データを読み込んでいます</div> : <RicePurchaseSummary statements={statements} masters={masters} purchaseMasters={purchaseInventoryMasters} />)}
     {(mode === 'reader' || (mode === 'list' && !selectedStatement)) && <section className="purchase-queue-section" aria-label="画像解析の待ち行列">
       <div className="purchase-statement-section-heading"><h2>画像解析</h2><button className="icon-button" type="button" title="解析状況を再読込" aria-label="解析状況を再読込" onClick={() => void loadCaptureJobs()}><RefreshCw size={18} /></button></div>
       {queueError && <p className="notice error" role="alert">解析状況を取得できませんでした。{queueError}</p>}

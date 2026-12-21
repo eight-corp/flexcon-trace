@@ -80,11 +80,12 @@ try {
           return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === el
         }), true, 'undo stays reachable above page dialogs')
       }
-      const tabs = scenario.statements ? ['仕切書読込', '仕切書一覧']
+      const tabs = scenario.statements ? ['仕切書読込', '仕入情報']
         : ['入出庫管理', '検査記録', '出荷記録', '在庫', '委任状一覧', 'メモ書き', ...(scenario.actor === 'admin' ? ['マスタ'] : [])]
       for (const tab of tabs) {
         if (scenario.statements) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click()
         await navigation.getByRole('button', { name: tab, exact: true }).click()
+        if (tab === '仕入情報') await navigation.getByRole('tab', { name: '一覧', exact: true }).click()
         if (scenario.statements) await navigation.waitFor({ state: 'hidden' })
         await checkPosition()
         if (tab === '出荷記録') {
