@@ -1,4 +1,5 @@
 import { invoicePresenceUncertain, invoiceWrittenUnreadable, statementReviewWarnings } from '../_shared/statement-review-warnings.ts'
+import { applyPurchaseProductKeywords, type PurchaseProductKeyword } from '../_shared/purchase-product-keywords.ts'
 
 const allowedOrigins = new Set([
   'https://eight-corp.github.io',
@@ -394,7 +395,7 @@ const prefectureOrigins = [
   '熊本', '大分', '宮崎', '鹿児島', '沖縄',
 ]
 
-export function normalizeStatementLines(statement: Record<string, unknown>, originMasterNames: string[]) {
+export function normalizeStatementLines(statement: Record<string, unknown>, originMasterNames: string[], preserveKeywordText = false) {
   if (!Array.isArray(statement.lines)) return statement
   const normalized: Array<Record<string, unknown>> = []
   const originCandidates = [...new Set([...originMasterNames, ...prefectureOrigins])].sort((left, right) => right.length - left.length)
@@ -423,6 +424,7 @@ export function normalizeStatementLines(statement: Record<string, unknown>, orig
     if (rawOrigin && writtenProductName.startsWith(rawOrigin)) {
       writtenProductName = writtenProductName.slice(rawOrigin.length).replace(/^[\s　・:：-]+/, '').trim()
     }
+    if (preserveKeywordText && writtenProductName) line.keyword_read_text = writtenProductName
     rawProductName = resolveGarlicProduct(rawProductName, writtenProductName, previousProductName)
     const isDitto = dittoMark.test(writtenProductName)
     line.origin = rawOrigin || (isDitto ? previousOrigin : '')
@@ -593,7 +595,7 @@ const prompt = `
 
 export type AnalysisInput = { imageBase64?: string; headerRegionBase64?: string; taxRegionBase64?: string; paymentRegionBase64?: string; detailRegionBase64?: string; recipientRegionBase64?: string; lowerDetailRegionBase64?: string; productMasterNames?: unknown; originMasterNames?: unknown; mimeType?: string }
 
-export async function analyzePurchaseStatement(body: AnalysisInput, trace: AnalysisTrace = { attemptId: crypto.randomUUID() }) {
+export async function analyzePurchaseStatement(body: AnalysisInput, trace: AnalysisTrace = { attemptId: crypto.randomUUID() }, purchaseKeywords: PurchaseProductKeyword[] = []) {
     validateAnalysisInput(body)
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY')
     if (!geminiApiKey) throw new StatementReadError('provider_configuration')
@@ -605,14 +607,15 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     const recipientRegionBase64 = body.recipientRegionBase64 ?? ''
     const lowerDetailRegionBase64 = body.lowerDetailRegionBase64 ?? ''
     const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string').map(name => name.trim()).filter(Boolean) : []
-    const productMasterNames = names(body.productMasterNames)
+    const productMasterNames = [...new Set([...names(body.productMasterNames), ...purchaseKeywords.map(rule => rule.name)])]
+    const productReadCandidates = [...new Set([...purchaseKeywords.flatMap(rule => rule.keywords), ...productMasterNames])]
     const originMasterNames = names(body.originMasterNames).slice(0, 100)
     const mimeType = body.mimeType!
     const primaryModel = Deno.env.get('GEMINI_MODEL') || 'gemini-3.1-flash-lite'
     const fallbackModel = Deno.env.get('GEMINI_FALLBACK_MODEL') || 'gemini-3.7-flash'
     const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))]
     const [statementResult, taxResult] = await Promise.allSettled([
-      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, lowerDetailRegionBase64, productMasterNames, originMasterNames),
+      generateStatement(trace, models, geminiApiKey, mimeType, imageBase64, headerRegionBase64, taxRegionBase64, paymentRegionBase64, detailRegionBase64, recipientRegionBase64, lowerDetailRegionBase64, productReadCandidates, originMasterNames),
       classifyTaxTreatment(trace, models.at(-1) ?? models[0], geminiApiKey, mimeType, taxRegionBase64),
     ])
     if (statementResult.status === 'rejected') throw statementResult.reason
@@ -632,11 +635,12 @@ export async function analyzePurchaseStatement(body: AnalysisInput, trace: Analy
     try {
       const parsed: unknown = JSON.parse(responseText)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new StatementReadError('invalid_result')
-      statement = normalizeStatementLines(parsed as Record<string, unknown>, originMasterNames)
+      statement = normalizeStatementLines(parsed as Record<string, unknown>, originMasterNames, purchaseKeywords.length > 0)
       reconcileExemptionRows(statement)
     } catch { throw new StatementReadError('invalid_result') }
     if (!Array.isArray(statement.lines)) throw new StatementReadError('invalid_result')
     if (statement.lines.length === 0) throw new StatementReadError('no_lines')
+    applyPurchaseProductKeywords(statement, purchaseKeywords)
     delete statement.recipient
     validateStatementIssuer(statement)
     const taxTreatment = taxResult.status === 'fulfilled' ? taxResult.value : ''

@@ -32,7 +32,7 @@ export async function purchaseStatementDatabase() {
     await tx.query("select set_config('fixture.actor',$1,true)", [actor])
     const entries = Object.entries(args)
     const bindings = entries.map(([key], index) => `${key} => $${index + 1}`).join(',')
-    const result = await tx.query(`select ${name}(${bindings}) as result`, entries.map(([, value]) => value !== null && typeof value === 'object' ? JSON.stringify(value) : value))
+    const result = await tx.query(`select ${name}(${bindings}) as result`, entries.map(([key, value]) => ['p_item_ids', 'p_statement_keywords'].includes(key) ? value : value !== null && typeof value === 'object' ? JSON.stringify(value) : value))
     return result.rows[0].result
   })
   const legacyId = await rpc('admin', 'flexcon_save_purchase_statement_internal', {
@@ -61,6 +61,7 @@ export async function applyCurrentPurchaseStatementReviewMigrations(db) {
     create table business_private.users(worker_id text primary key, enabled boolean not null default true, modern_only boolean not null default false);
     insert into business_private.users(worker_id) select worker_id from public.workers;
     create schema flexcon_undo_private;
+    create table flexcon_undo_private.events(table_name text, before_row jsonb, after_row jsonb);
     create table flexcon_undo_private.rpcs(function_name text, argument_types text, implementation_name text, app_id text, primary key(function_name, argument_types));
     create function flexcon_undo_private.prepare(text,text,text) returns boolean language sql as $$ select false $$;
     create function flexcon_undo_private.finish() returns void language sql as $$ select null::void $$;`)
@@ -73,5 +74,7 @@ export async function applyCurrentPurchaseStatementReviewMigrations(db) {
   await db.exec(fs.readFileSync('supabase/migrations/20261221024128_purchase_statement_recipient_read_value.sql', 'utf8'))
   await db.exec(fs.readFileSync('supabase/migrations/20261221024621_purchase_statement_prefer_registered_reader.sql', 'utf8'))
   await db.exec(fs.readFileSync('supabase/migrations/20261218061454_purchase_statement_confirmation_detail.sql', 'utf8'))
+  await db.exec('alter function public.flexcon_list_purchase_inventory_master(text) rename to flexcon_list_purchase_inventory_master_internal')
+  await db.exec(fs.readFileSync('supabase/migrations/20261221075924_purchase_product_units_keyword_management.sql', 'utf8'))
   await db.exec("insert into public.flexcon_purchase_statement_master_values(value_type,name,recipient_surname) values ('recipient','Reader','Reader')")
 }

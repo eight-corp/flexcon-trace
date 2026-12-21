@@ -50,6 +50,8 @@ function App() {
   const [statementMenuOpen, setStatementMenuOpen] = useState(false)
   const [statementMasterTab, setStatementMasterTab] = useState<MasterTab>('recipient')
   const [purchaseInfoTab, setPurchaseInfoTab] = useState<PurchaseInfoTab>('list')
+  const [purchaseInfoExpanded, setPurchaseInfoExpanded] = useState(true)
+  const [statementMasterExpanded, setStatementMasterExpanded] = useState(true)
   const [statementMasterBusy, setStatementMasterBusy] = useState(false)
   const statementMenuButtonRef = useRef<HTMLButtonElement>(null)
   const statementNavigationRef = useRef<HTMLElement>(null)
@@ -221,6 +223,7 @@ function App() {
   const selectPurchaseInfoTab = (next: PurchaseInfoTab) => {
     if (next !== purchaseInfoTab) window.scrollTo(0, 0)
     setPurchaseInfoTab(next)
+    setPurchaseInfoExpanded(true)
     selectStatementTab('statement-list')
   }
   const toggleInventoryTabs = () => {
@@ -276,28 +279,30 @@ function App() {
           {canOperate && <button type="button" className={tab === 'statement-reader' ? 'active' : ''} aria-current={tab === 'statement-reader' ? 'page' : undefined} onClick={() => selectStatementTab('statement-reader')}>
             <Camera size={20} aria-hidden="true" /><span>仕切書読込</span>
           </button>}
-          <button type="button" className={tab === 'statement-list' ? 'active' : ''} aria-current={tab === 'statement-list' ? 'page' : undefined} aria-expanded={tab === 'statement-list'} aria-controls={tab === 'statement-list' ? 'purchase-info-subtabs' : undefined} onClick={() => {
+          <button type="button" className={tab === 'statement-list' ? 'active' : ''} aria-current={tab === 'statement-list' ? 'page' : undefined} aria-expanded={tab === 'statement-list' && purchaseInfoExpanded} aria-controls={tab === 'statement-list' && purchaseInfoExpanded ? 'purchase-info-subtabs' : undefined} onClick={() => {
             if (tab !== 'statement-list') {
               setPurchaseInfoTab('list')
               setTab('statement-list')
+              setPurchaseInfoExpanded(true)
               window.scrollTo(0, 0)
-            }
+            } else setPurchaseInfoExpanded(expanded => !expanded)
           }} disabled={statementPhotoPending}>
             <List size={20} aria-hidden="true" /><span>仕入情報</span><ChevronDown size={15} className="statement-master-parent-chevron" aria-hidden="true" />
           </button>
-          {tab === 'statement-list' && <div className="statement-master-subtabs" id="purchase-info-subtabs" role="tablist" aria-label="仕入情報" aria-orientation="vertical">
+          {tab === 'statement-list' && purchaseInfoExpanded && <div className="statement-master-subtabs" id="purchase-info-subtabs" role="tablist" aria-label="仕入情報" aria-orientation="vertical">
             {purchaseInfoTabs.filter(item => item.id !== 'new' || canOperate).map(item => <button key={item.id} type="button" role="tab" aria-selected={purchaseInfoTab === item.id} className={purchaseInfoTab === item.id ? 'active' : ''} onClick={() => selectPurchaseInfoTab(item.id)}>{item.label}</button>)}
           </div>}
           {isAdmin && <>
-            <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} aria-expanded={tab === 'statement-master'} aria-controls={tab === 'statement-master' ? 'statement-master-subtabs' : undefined} onClick={() => {
-              if (statementMenuOpen && tab !== 'statement-master') {
+            <button type="button" className={tab === 'statement-master' ? 'active' : ''} aria-current={tab === 'statement-master' ? 'page' : undefined} aria-expanded={tab === 'statement-master' && statementMasterExpanded} aria-controls={tab === 'statement-master' && statementMasterExpanded ? 'statement-master-subtabs' : undefined} onClick={() => {
+              if (tab !== 'statement-master') {
                 setTab('statement-master')
+                setStatementMasterExpanded(true)
                 window.scrollTo(0, 0)
-              } else selectStatementTab('statement-master')
+              } else setStatementMasterExpanded(expanded => !expanded)
             }} disabled={statementPhotoPending}>
               <Settings2 size={20} aria-hidden="true" /><span>マスタ管理</span><ChevronDown size={15} className="statement-master-parent-chevron" aria-hidden="true" />
             </button>
-            {tab === 'statement-master' && <div className="statement-master-subtabs" id="statement-master-subtabs" role="tablist" aria-label="マスタ管理" aria-orientation="vertical" onKeyDown={event => {
+            {tab === 'statement-master' && statementMasterExpanded && <div className="statement-master-subtabs" id="statement-master-subtabs" role="tablist" aria-label="マスタ管理" aria-orientation="vertical" onKeyDown={event => {
               if (statementMasterBusy || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
               const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
               const current = tabs.indexOf(document.activeElement as HTMLButtonElement)

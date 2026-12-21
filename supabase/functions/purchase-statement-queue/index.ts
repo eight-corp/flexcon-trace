@@ -1,5 +1,6 @@
 import { analyzePurchaseStatement, StatementReadError, validateAnalysisInput, type AnalysisInput } from '../analyze-purchase-statement/index.ts'
 import { statementReviewWarnings } from '../_shared/statement-review-warnings.ts'
+import type { PurchaseProductKeyword } from '../_shared/purchase-product-keywords.ts'
 
 const origins = new Set(['https://eight-corp.github.io', 'http://localhost:5173', 'http://127.0.0.1:5173'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -107,7 +108,8 @@ async function processJob(job: ClaimedJob) {
     phase = 'stored_input_invalid'
     const input = await stored.json() as AnalysisInput
     phase = 'unknown_failure'
-    const result = await analyzePurchaseStatement(input, trace)
+    const purchaseKeywords = await rpc<PurchaseProductKeyword[]>('flexcon_purchase_statement_keyword_rules', {}, headers)
+    const result = await analyzePurchaseStatement(input, trace, purchaseKeywords)
     const payload = reviewPayload(result.statement)
     phase = 'result_save'
     await rpc('flexcon_purchase_queue_complete', { p_job_id: job.id, p_lease_token: job.leaseToken, p_header: payload.header, p_items: payload.items, p_warnings: payload.warnings }, headers)

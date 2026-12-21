@@ -101,7 +101,19 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const transpile = source => ts.transpile(source, { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.CommonJS })
     const warningExports = {}
     vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/_shared/statement-review-warnings.ts', 'utf8')), { ...globals, exports: warningExports })
-    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').replace('import.meta.main', 'false')), { ...globals, exports: engineExports, require: () => warningExports })
+    const keywordExports = {}
+    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/_shared/purchase-product-keywords.ts', 'utf8')), { ...globals, exports: keywordExports })
+    vm.runInNewContext(transpile(fs.readFileSync('supabase/functions/analyze-purchase-statement/index.ts', 'utf8').replace('import.meta.main', 'false')), { ...globals, exports: engineExports, require: name => name.includes('purchase-product-keywords') ? keywordExports : warningExports })
+    const keywordExample = { lines: ['特選 青天', 'にんにくＡＢＬ', 'にんにくAL', 'くず米', '免税'].map(product_name => ({ product_name })), warnings: [] }
+    keywordExports.applyPurchaseProductKeywords(keywordExample, [
+      { name: '青天のへきれき', keywords: ['青天', '特選青天'] },
+      { name: 'A規格', keywords: ['AL'] },
+      { name: 'AB規格', keywords: ['ABL'] },
+      { name: 'くず米Ａ', keywords: ['くず米'] },
+      { name: 'くず米Ｂ', keywords: ['くず米'] },
+    ])
+    assert.deepEqual(keywordExample.lines.map(line => line.product_name), ['青天のへきれき', 'AB規格', 'A規格', 'くず米', '免税'])
+    assert.match(keywordExample.warnings[0], /複数の仕入商品/)
     const garlicRows = ['A2L', 'AL', 'B2L', 'BL', 'C2L', 'CL', 'CM', '加工'].map((grade, index) => ({
       crop_year: index === 0 ? '2026' : '', origin: '',
       product_name: index < 2 ? 'にんにくA2L' : 'にんにくAB2L',
