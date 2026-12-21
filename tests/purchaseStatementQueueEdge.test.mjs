@@ -114,6 +114,18 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     assert.ok(garlic.lines.every(line => line.crop_year === '2026' && !Object.hasOwn(line, 'written_product_name')))
     const gradeOnly = engineExports.normalizeStatementLines({ lines: [garlicRows[0], { ...garlicRows[1], written_product_name: 'ABM' }, { ...garlicRows[1], written_product_name: '〃' }, { ...garlicRows[1], product_name: '青天のへきれき', written_product_name: '青天のへきれき' }] }, [])
     assert.deepEqual(Array.from(gradeOnly.lines, line => line.product_name), ['にんにくA2L', 'にんにくABM', 'にんにくABM', '青天のへきれき'])
+    const yearInProduct = engineExports.normalizeStatementLines({ lines: garlicRows.map((row, index) => ({
+      ...row, crop_year: '', product_name: `2026年${row.product_name}`,
+      written_product_name: index === 0 ? '令和８年産にんにく A2L' : row.written_product_name,
+    })) }, [])
+    assert.deepEqual(Array.from(yearInProduct.lines, line => line.product_name), ['にんにくA2L', 'にんにくAL', 'にんにくB2L', 'にんにくBL', 'にんにくC2L', 'にんにくCL', 'にんにくCM', 'にんにく加工'])
+    assert.ok(yearInProduct.lines.every(line => line.crop_year === '2026'))
+    const yearInRice = engineExports.normalizeStatementLines({ lines: [
+      { product_name: '２０２５年産 青森 青天のへきれき', quantity: 1, unit_price: 100, amount: 100 },
+      { product_name: 'まっしぐら（令和8年産）', quantity: 1, unit_price: 100, amount: 100 },
+      { product_name: 'にんにく2L', crop_year: '令和8年', quantity: 1, unit_price: 100, amount: 100 },
+    ] }, [])
+    assert.deepEqual(Array.from(yearInRice.lines, line => [line.crop_year, line.origin, line.product_name]), [['2025', '青森', '青天のへきれき'], ['2026', '', 'まっしぐら'], ['2026', '', 'にんにく2L']])
     const reviewWarnings = input => Array.from(warningExports.statementReviewWarnings(input))
     const garlicMasterReview = { lines: garlic.lines, invoiceNumber: 'T1234567890123', productMasterNames: ['にんにくA2L', 'にんにくAL', 'にんにくB2L', 'にんにくBL', 'にんにくC2L', 'にんにくCL', 'にんにくCM'] }
     const missingGrade = '8行目の品名「にんにく加工」は品名マスタに登録されていません。'
@@ -216,7 +228,7 @@ test('queue edge saves images before AI, authenticates every action, retries upl
     const draft = (await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' }))[0]
     assert.equal(draft.id, id)
     assert.equal(draft.created_by_worker_id, 'reader')
-    assert.equal(draft.recipient, 'Reviewer Example', 'Use the registered name that matches the surname read from the form')
+    assert.equal(draft.recipient, 'Reader', 'Prefer the authenticated reader registered in the employee master over the other employee read from the form')
     assert.equal((await db.query("select header ?| array['document_recipient','document_addressee'] as stored from flexcon_purchase_statement_drafts where id = $1", [id])).rows[0].stored, false)
     assert.equal(draft.tax_treatment, 'inclusive')
     assert.equal(draft.issuer, '見本仕入先')
@@ -299,6 +311,18 @@ test('queue edge saves images before AI, authenticates every action, retries upl
       insert into public.flexcon_purchase_statement_master_values(value_type,name,recipient_surname,active) values
         ('recipient','Reviewer Another','Reviewer',true),('recipient','見本太郎','見本',true),
         ('recipient','久保田智博','久保田',true),('recipient','久保田一郎','久保田',false);`)
+    for (const surname of ['', '久保']) {
+      documentRecipient = surname
+      documentIssuer = '見本仕入先'
+      const preferredId = crypto.randomUUID()
+      assert.equal((await invoke({ ...enqueue, jobId: preferredId })).status, 200)
+      assert.equal((await invoke({}, 'reader', secret)).status, 200)
+      await Promise.all(tasks.splice(0))
+      const preferred = (await rpc('reviewer', 'flexcon_list_pending_purchase_statements', { p_worker_id: 'reviewer' })).find(statement => statement.id === preferredId)
+      assert.equal(preferred.recipient, 'Reader')
+      assert.equal(preferred.warnings.some(warning => warning.includes('担当者の名字を担当者マスタで特定できません')), false)
+    }
+    await db.exec("update public.flexcon_purchase_statement_master_values set active=false where value_type='recipient' and name='Reader'")
     for (const [surname, expectedRecipient, wrongIssuer] of [
       ['', '', '見本宛先 株式会社'],
       ['未登録', '', 'T1234567890123'],

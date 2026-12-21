@@ -332,6 +332,35 @@ function stripProductPackaging(value: string) {
   return looksLikePackageDescription(name) ? '' : name
 }
 
+function normalizeCropYear(value: unknown) {
+  const text = String(value ?? '').normalize('NFKC').replace(/\s/g, '').replace(/年産$|年$|産$/, '')
+  if (/^\d{4}$/.test(text)) {
+    const year = Number(text)
+    return year >= 1900 && year <= 2100 ? String(year) : ''
+  }
+  const match = text.match(/^(令和|平成|昭和|大正|明治|[RHSTM])(?<year>元|\d{1,2})$/i)
+  if (!match?.groups) return ''
+  const eraStart: Record<string, number> = { 令和: 2019, R: 2019, 平成: 1989, H: 1989, 昭和: 1926, S: 1926, 大正: 1912, T: 1912, 明治: 1868, M: 1868 }
+  const eraYear = match.groups.year === '元' ? 1 : Number(match.groups.year)
+  const year = eraStart[match[1].toUpperCase()] + eraYear - 1
+  return eraYear > 0 && year >= 1900 && year <= 2100 ? String(year) : ''
+}
+
+function extractProductCropYear(value: string) {
+  let year = ''
+  const takeYear = (match: string) => {
+    const parsedYear = normalizeCropYear(match)
+    if (!parsedYear) return match
+    if (!year) year = parsedYear
+    return ''
+  }
+  // Strip explicit agricultural year labels from both the model's product name and its literal transcription.
+  let name = value.replace(/(?:[0-9０-９]{4}|(?:令和|平成|昭和|大正|明治|[RrHhSsTtMmＲｒＨｈＳｓＴｔＭｍ])\s*(?:元|[0-9０-９]{1,2}))\s*(?:年\s*産?|産)/g, takeYear)
+  // A leading four-digit year can also be written without 年, before the actual product name.
+  if (!year) name = name.replace(/^\s*[0-9０-９]{4}(?=\s|[ぁ-んァ-ヶ一-龯])/, takeYear)
+  return { year, name: year ? name.replace(/[（(]\s*[)）]/g, '').replace(/^[\s　・:：-]+|[\s　・:：-]+$/g, '') : value }
+}
+
 const dittoMark = /^(?:〃|同上|["“”″]+)\s*/
 
 function resolveGarlicProduct(productName: string, writtenName: string, previousName: string) {
@@ -377,11 +406,13 @@ export function normalizeStatementLines(statement: Record<string, unknown>, orig
     if (!rawLine || typeof rawLine !== 'object') continue
     const line = { ...(rawLine as Record<string, unknown>) }
     delete line.package_type
-    let rawProductName = stripProductPackaging(typeof line.product_name === 'string' ? line.product_name : '')
-    let writtenProductName = stripProductPackaging(typeof line.written_product_name === 'string' ? line.written_product_name : rawProductName)
+    const product = extractProductCropYear(stripProductPackaging(typeof line.product_name === 'string' ? line.product_name : ''))
+    const writtenProduct = extractProductCropYear(stripProductPackaging(typeof line.written_product_name === 'string' ? line.written_product_name : ''))
+    let rawProductName = product.name
+    let writtenProductName = typeof line.written_product_name === 'string' ? writtenProduct.name : rawProductName
     delete line.written_product_name
     let rawOrigin = typeof line.origin === 'string' ? line.origin.trim() : ''
-    const rawCropYear = typeof line.crop_year === 'string' ? line.crop_year.trim() : String(line.crop_year ?? '').trim()
+    const rawCropYear = writtenProduct.year || product.year || normalizeCropYear(line.crop_year)
     if (!rawOrigin && rawProductName) {
       const matchedOrigin = originCandidates.find((origin) => rawProductName.startsWith(origin) && rawProductName.slice(origin.length).replace(/^[\s　・:：-]+/, '').trim())
       if (matchedOrigin) {
@@ -395,7 +426,7 @@ export function normalizeStatementLines(statement: Record<string, unknown>, orig
     rawProductName = resolveGarlicProduct(rawProductName, writtenProductName, previousProductName)
     const isDitto = dittoMark.test(writtenProductName)
     line.origin = rawOrigin || (isDitto ? previousOrigin : '')
-    if (isDitto && !rawCropYear && previousCropYear) line.crop_year = previousCropYear
+    line.crop_year = rawCropYear || previousCropYear
     const quantity = Number(line.quantity) || 0
     const unitPrice = Number(line.unit_price) || 0
     const amount = Number(line.amount) || 0
@@ -543,7 +574,7 @@ const prompt = `
 - 数量・単価・金額がすべて空欄の行は、独立した明細としてlinesへ入れない。その行の品名、産地、産年は次の数値入り行へ引き継ぐための情報として使う。荷姿だけの補足行は読み飛ばす。ただし「免税」と明記された行は金額が判読できなくても独立した明細として返す。
 - 数量列と単価列の両方に値がある行は必ず独立した明細にする。その行の品名欄が「18俵×2フレコン＋203kg」や「（1c.16k）」のような荷姿だけの場合は、直近の上の明細にある産年、産地、品名をそれぞれcrop_year、origin、product_nameへ引き継ぐ。
 - 荷姿は出力しない。品名に併記された「（13c）」「（1c.16k）」などの容器・内訳表記も品名から除く。AB2LやCMなどの等級・サイズは品名の一部として残す。
-- crop_year: その明細に明記された産年を西暦4桁で返す。和暦は西暦へ変換する。省略されている行は推測せず空文字。
+- crop_year: その明細に明記された産年を西暦4桁で返す。和暦は西暦へ変換する。品名欄の「2026年」「2026年産」「令和8年産」などは産年の欄だけに使い、product_nameとwritten_product_nameから必ず除く。例えば「2026年にんにくA2L」はcrop_yearを2026、品名を「にんにくA2L」とする。省略されている行は推測せず空文字。
 - origin: 品名欄に書かれた都道府県名や地域名などの産地だけを返す（例: 「青森 青天のへきれき」なら「青森」）。記載がなければ空文字。産地をproduct_nameへ含めない。
 - written_product_name: 各行の品名欄に実際に書かれた商品名と規格を、文字ごとにそのまま転記する。産年、産地、容器数・荷姿・内訳は除き、同上記号（〃、手書きの二本線、同上）は「〃」として残す。例: 「2026年にんにく A2L」は「にんにくA2L」、「〃 AL 10c 9k」は「〃 AL」、「〃 加工」は「〃 加工」。直前の行から展開した品名やマスタ候補による置換はこの項目に入れない。規格の文字が不鮮明なら該当する行をwarningsに記載する。
 - product_name: 産地を除いた品名だけを返す（例: 「青森 青天のへきれき」なら「青天のへきれき」）。産年と荷姿も除く。手書きの一文字ずつを確認し、特に米の銘柄を字形が似た別銘柄へ勝手に置き換えない。「青天のへきれき」は一つの正式な銘柄名であり、「萩のきらめき」と読み替えない。品名マスタ候補が提示され、画像の筆跡と一致する候補がある場合はその正式表記を使う。
