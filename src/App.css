@@ -614,8 +614,9 @@
 .purchase-inventory-list td { white-space: nowrap; }
 .purchase-statement-master-table.purchase-inventory-list td:first-child { min-width: 0; }
 .purchase-inventory-name { border: 0; background: transparent; color: inherit; padding: 4px 6px; cursor: pointer; text-align: left; }
-.purchase-inventory-editor { display: grid; gap: 16px; max-width: 640px; }
-.purchase-inventory-editor > label { display: grid; gap: 6px; }
+.purchase-statement-master-grid .purchase-inventory-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 640px; }
+.purchase-inventory-editor > label { display: grid; gap: 6px; min-width: 0; }
+.purchase-inventory-editor input, .purchase-inventory-editor select, .purchase-inventory-editor textarea { width: 100%; min-width: 0; }
 .purchase-inventory-editor textarea { width: 100%; resize: vertical; font: inherit; }
 .purchase-inventory-search { display: flex; align-items: center; gap: 8px; }
 .purchase-inventory-search input { flex: 1; min-width: 0; }
@@ -623,6 +624,7 @@
 .purchase-inventory-destination select { flex: 1; min-width: 0; }
 .purchase-inventory-unit { white-space: nowrap; min-width: 3em; }
 .purchase-inventory-switch { display: flex; align-items: center; gap: 12px; }
+.purchase-inventory-editor .modal-actions { justify-content: flex-start; flex-wrap: wrap; }
 .product-master-order-help { margin: 0; color: var(--muted); font-size: 13px; }
 .product-master-category { display: flex; align-items: center; gap: 4px; }
 .purchase-statement-master-table .product-master-drag-handle { flex: 0 0 30px; width: 30px; touch-action: none; user-select: none; cursor: grab; }

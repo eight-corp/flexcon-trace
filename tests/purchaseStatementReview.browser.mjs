@@ -151,7 +151,7 @@ async function checkTouchImageZoom(page, popup) {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
-  for (const width of [1440, 390]) {
+  for (const width of process.env.QA_WIDTH ? [Number(process.env.QA_WIDTH)] : [1440, 390]) {
     const { db, rpc, legacyId } = await purchaseStatementDatabase()
     await db.exec(fs.readFileSync('supabase/migrations/202611140001_purchase_statement_queue.sql', 'utf8'))
     await db.exec(fs.readFileSync('supabase/migrations/202611200003_purchase_statement_reader_name.sql', 'utf8'))
@@ -802,8 +802,9 @@ try {
       await masterNavigation.getByRole('button', { name: 'マスタ管理', expanded: false }).waitFor()
       await masterParent.press('Enter')
       await masterNavigation.getByRole('button', { name: 'マスタ管理', expanded: true }).waitFor()
-      await masterNavigation.getByRole('tab', { name: '仕入商品管理', exact: true }).click()
+      await masterNavigation.getByRole('tab', { name: '仕入商品管理', exact: true }).press('Enter')
       const purchaseMaster = admin.locator('.purchase-inventory-master')
+      await purchaseMaster.locator('thead').waitFor()
       assert.deepEqual(await purchaseMaster.locator('thead th').allTextContents(), ['種別', '品名', 'くず米種別'])
       for (const name of ['仕入米A', '仕入米B']) {
         await purchaseMaster.getByRole('button', { name: '新規作成', exact: true }).click()
