@@ -810,7 +810,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
           <colgroup>{listPrintColumns.map(({ key }) => <col key={key} className={key} />)}</colgroup>
           <thead><tr>{listPrintColumns.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
           <tbody>{filtered.map((record) => <tr key={record.id}>
-            {listPrintColumns.map(({ key }) => <td key={key} className={isReceiptPrintField(key) ? 'receipt-status-cell' : undefined}>{isReceiptPrintField(key) ? (record[key] ? '受領済' : '未受領') : authorizationColumnValue(record, key)}</td>)}
+            {listPrintColumns.map(({ key }) => <td key={key} className={isReceiptPrintField(key) ? 'receipt-status-cell' : undefined}>{isReceiptPrintField(key) ? (record[key] ? '○' : '×') : authorizationColumnValue(record, key)}</td>)}
           </tr>)}</tbody>
         </table>
       </section>, document.body)}

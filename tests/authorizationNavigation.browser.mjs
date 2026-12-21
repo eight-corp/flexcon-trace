@@ -133,7 +133,7 @@ try {
       assert.deepEqual(await printSheet.locator('thead th').allTextContents(), [
         '№', '氏名', '委任状受領', '種子購入伝票', '営農計画書', '住所', '電話番号', '農作物の種類', '備考',
       ])
-      assert.deepEqual(await printSheet.locator('tbody tr').first().locator('.receipt-status-cell').allTextContents(), ['受領済', '受領済', '未受領'])
+      assert.deepEqual(await printSheet.locator('tbody tr').first().locator('.receipt-status-cell').allTextContents(), ['○', '○', '×'])
       assert.deepEqual(await printSheet.locator('tbody td:first-child').allTextContents(), expectedNumbers)
       await page.getByRole('button', { name: '一覧をA4印刷', exact: true }).click()
       assert.equal(await page.evaluate(() => window.printCalls), 2)
