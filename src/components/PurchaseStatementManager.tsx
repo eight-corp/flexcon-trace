@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { FunctionsFetchError, FunctionsRelayError } from '@supabase/supabase-js'
 import { ArrowLeft, Camera, Check, ChevronDown, ChevronUp, FileImage, GripVertical, Keyboard, Pencil, Plus, RefreshCw, Save, Search, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -189,13 +189,19 @@ function groupedNumber(value: string | number) {
   return `${negative ? '-' : ''}${groupedInteger}${raw.includes('.') ? `.${decimal ?? ''}` : ''}`
 }
 
-function MoneyInput({ value, onChange, readOnly = false, required = false, ariaLabel }: { value: string | number; onChange: (value: string) => void; readOnly?: boolean; required?: boolean; ariaLabel?: string }) {
+function detailFieldSize(value: string | null | undefined, minimum: number): CSSProperties {
+  const textWidth = Array.from(value ?? '').reduce((width, character) => width + (character.charCodeAt(0) > 127 ? 2 : /[MW@%]/.test(character) ? 1.5 : 1), 0)
+  return { '--statement-detail-input-width': `${Math.max(minimum, textWidth)}ch`, '--statement-detail-input-minimum': `${minimum}ch` } as CSSProperties
+}
+
+function MoneyInput({ value, onChange, readOnly = false, required = false, ariaLabel, compact = false }: { value: string | number; onChange: (value: string) => void; readOnly?: boolean; required?: boolean; ariaLabel?: string; compact?: boolean }) {
   const [focused, setFocused] = useState(false)
   const raw = String(value)
   return <input
     type="text"
     inputMode="decimal"
     aria-label={ariaLabel}
+    style={compact ? detailFieldSize(groupedNumber(raw), 5) : undefined}
     value={focused && !readOnly ? raw : groupedNumber(raw)}
     onFocus={() => setFocused(true)}
     onBlur={() => setFocused(false)}
@@ -460,6 +466,12 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const [queueError, setQueueError] = useState('')
   const [updatingJob, setUpdatingJob] = useState('')
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [confirmationError, setConfirmationError] = useState('')
+  const confirmationErrorDialogRef = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = confirmationErrorDialogRef.current
+    if (confirmationError && dialog && !dialog.open) dialog.showModal()
+  }, [confirmationError])
   const [statementPreview, setStatementPreview] = useState<{ id: string; url: string; failed: boolean } | null>(null)
   const [viewingImageUrl, setViewingImageUrl] = useState('')
   const [imageDisplayFailed, setImageDisplayFailed] = useState(false)
@@ -775,7 +787,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         origin: item.origin ?? '',
         productName: item.product_name,
         quantity: item.quantity == null ? '' : String(item.quantity),
-        unit: item.unit,
+        unit: item.unit ?? '',
         unitPrice: item.unit_price == null ? '' : String(item.unit_price),
         amount: item.amount == null ? '' : String(item.amount),
       })),
@@ -805,6 +817,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const canConfirmPending = canOperate && selectedStatement?.pending && selectedStatement.created_by_worker_id !== workerId
   const canDeleteStatement = (statement: StoredStatement) => isAdmin || Boolean(statement.pending && canOperate && statement.created_by_worker_id === workerId)
   const storageLocations = masters.filter((item) => item.value_type === 'storage_location' && item.active)
+  const selectedWarehouseId = storageLocations.some(location => location.id === editor?.header.storageLocationId) ? editor?.header.storageLocationId ?? '' : ''
 
   const savePendingChanges = async () => {
     if (!canOperate || !editor?.pending || !selectedStatement?.pending || busy) return
@@ -829,7 +842,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
   const persistStatement = async (statementId: string | null) => {
     if (!editor || busy || (editor.pending && !canConfirmPending)) return
     if (!isAdmin && (!editor.pending || (statementId && statementId !== editor.id))) {
-      return setNotice({ type: 'error', text: '確認済みの仕切書を編集または上書きできるのは管理者のみです。' })
+      return reportSaveError('確認済みの仕切書を編集または上書きできるのは管理者のみです。')
     }
     setDuplicateStatement(null)
     setNotice(null)
@@ -847,7 +860,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       })
     if (error) {
       setBusy(false)
-      return setNotice({ type: 'error', text: error.message })
+      return reportSaveError(error.message)
     }
     if (!editor.pending && editor.imageBase64) {
       const { data: imageData, error: imageError } = await supabase.functions.invoke('purchase-statement-image', {
@@ -870,11 +883,23 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     if (mode === 'list') await loadStatements()
   }
 
+  const reportSaveError = (text: string) => {
+    setNotice({ type: 'error', text })
+    if (editor?.pending) setConfirmationError(text)
+  }
+
+  const runStatementSave = async (action: () => Promise<void>) => {
+    try { await action() } catch (error) {
+      setBusy(false)
+      reportSaveError(error instanceof Error ? error.message : '仕切書の保存処理が完了できませんでした。')
+    }
+  }
+
   const saveStatement = async () => {
     if (!editor || busy || (editor.pending && !canConfirmPending)) return
     if (!editor.pending && editor.id && !isAdmin) return
     const calculationError = statementCalculationError(editor) || statementRequiredFieldError(editor)
-    if (calculationError) return setNotice({ type: 'error', text: calculationError })
+    if (calculationError) return reportSaveError(calculationError)
     if (mode === 'reader' && !editor.id) {
       setBusy(true)
       setCaptureRetry(editor)
@@ -883,12 +908,12 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       } finally { setBusy(false) }
       return
     }
-    if (!editor.header.statementDate) return setNotice({ type: 'error', text: '日付を入力してください。' })
-    if (!editor.header.documentNumber.trim()) return setNotice({ type: 'error', text: '仕切書№を入力してください。' })
+    if (!editor.header.statementDate) return reportSaveError('日付を入力してください。')
+    if (!editor.header.documentNumber.trim()) return reportSaveError('仕切書№を入力してください。')
     if (editor.pending && !storageLocations.some((location) => location.id === editor.header.storageLocationId)) {
-      return setNotice({ type: 'error', text: '保管先倉庫を選択してください。' })
+      return reportSaveError('保管先倉庫を選択してください。')
     }
-    if (!editor.header.taxTreatment) return setNotice({ type: 'error', text: '右上の「金額（税抜・税込）」の丸印を確認し、消費税区分を選択してください。' })
+    if (!editor.header.taxTreatment) return reportSaveError('右上の「金額（税抜・税込）」の丸印を確認し、消費税区分を選択してください。')
     if (editor.items.some((item) => {
       if (!item.productName.trim()) return true
       if (item.productName.trim() === '免税') {
@@ -896,7 +921,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         return invalidQuantity || nullableNumber(item.amount) == null || Number(item.amount) >= 0
       }
       return !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0 || (nullableNumber(item.amount) != null && Number(item.amount) < 0)
-    })) return setNotice({ type: 'error', text: '各明細の数量と金額を確認してください。免税行は金額をマイナスで入力し、数量を空欄にできます。' })
+    })) return reportSaveError('各明細の数量と金額を確認してください。免税行は金額をマイナスで入力し、数量を空欄にできます。')
     setBusy(true)
     const { data, error } = await supabase.rpc('flexcon_find_purchase_statement_by_number', {
       p_worker_id: workerId,
@@ -905,10 +930,10 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     })
     setBusy(false)
     if (error) {
-      return setNotice({ type: 'error', text: error.message })
+      return reportSaveError(error.message)
     }
     if (data) {
-      if (!isAdmin) return setNotice({ type: 'error', text: '同じ仕切書№が登録されています。確認済みの仕切書を上書きできるのは管理者のみです。' })
+      if (!isAdmin) return reportSaveError('同じ仕切書№が登録されています。確認済みの仕切書を上書きできるのは管理者のみです。')
       setDuplicateStatement(data as DuplicateStatement)
       return
     }
@@ -1272,15 +1297,19 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
     productMasterNames: mastersLoaded ? suggestions('product') : undefined,
     taxTreatment: editor.header.taxTreatment, taxAmount: editor.header.taxAmount, totalAmount: editor.header.totalAmount,
   }) : []
+  const closeEditor = () => { closeImage(false); setEditor(null); setSelectedStatement(null) }
   const editorForm = editor && <form className="purchase-statement-editor" noValidate onSubmit={(event) => {
     event.preventDefault()
     if (editor.pending) void savePendingChanges()
     else void saveStatement()
   }}>
-    <div className="purchase-statement-editor-heading"><div><div className="purchase-statement-title-row"><h2>{editor.pending ? '仕切書を確認' : editor.id ? '仕切書を編集' : '仕切書を手入力'}{editor.header.documentNumber && ` №${editor.header.documentNumber}`}</h2>{selectedStatement && statementStatus(selectedStatement)}{selectedStatement && statementConfirmation(selectedStatement)}</div>{selectedStatement && <p className="purchase-statement-reader-info">読取者 {selectedStatement.created_by_worker_name || '―'}　{selectedStatement.created_at && new Date(selectedStatement.created_at).toLocaleString('ja-JP')}</p>}</div>
-      <div className="purchase-statement-heading-actions">
-        <button className="icon-button" type="button" title="入力を閉じる" aria-label="入力を閉じる" onClick={() => { closeImage(false); setEditor(null); setSelectedStatement(null) }} disabled={busy}><X size={20} /></button>
+    <div className="purchase-statement-editor-heading"><div className="purchase-statement-editor-title">
+      {mode === 'list' && editor.pending && <button className="secondary-button" type="button" onClick={closeEditor} disabled={busy}><ArrowLeft size={18} />一覧に戻る</button>}
+      <div><div className="purchase-statement-title-row"><h2>{editor.pending ? '仕切書を確認' : editor.id ? '仕切書を編集' : '仕切書を手入力'}{editor.header.documentNumber && ` №${editor.header.documentNumber}`}</h2>{selectedStatement && statementStatus(selectedStatement)}{selectedStatement && statementConfirmation(selectedStatement)}</div>{selectedStatement && <p className="purchase-statement-reader-info">読取者 {selectedStatement.created_by_worker_name || '―'}　{selectedStatement.created_at && new Date(selectedStatement.created_at).toLocaleString('ja-JP')}</p>}</div>
       </div>
+      {!(mode === 'list' && editor.pending) && <div className="purchase-statement-heading-actions">
+        <button className="icon-button" type="button" title="入力を閉じる" aria-label="入力を閉じる" onClick={closeEditor} disabled={busy}><X size={20} /></button>
+      </div>}
     </div>
     {editor.pending && !canConfirmPending && <div className="notice warning" role="status">読取者本人は確認できません。修正を保存し、別の担当者に確認を依頼してください。</div>}
     {mode !== 'reader' && notice?.type === 'error' && <div className="notice error" role="alert">{notice.text}</div>}
@@ -1295,14 +1324,15 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       <label>担当者<input list="statement-recipient-list" value={editor.header.recipient} onChange={(event) => updateHeader('recipient', event.target.value)} /></label>
       <label>仕入先<input value={editor.header.issuer} onChange={(event) => updateHeader('issuer', event.target.value)} /></label>
       <label>登録番号（インボイス番号）<input value={editor.header.invoiceNumber} onChange={(event) => updateHeader('invoiceNumber', event.target.value)} /></label>
-      {editor.pending && <label>保管先倉庫<select
+      {editor.pending && <label className={!selectedWarehouseId ? 'purchase-statement-warehouse-missing' : undefined}>保管先倉庫<select
         aria-label="保管先倉庫"
-        value={storageLocations.some((location) => location.id === editor.header.storageLocationId) ? editor.header.storageLocationId : ''}
+        aria-invalid={!selectedWarehouseId || undefined}
+        value={selectedWarehouseId}
         onChange={(event) => updateHeader('storageLocationId', event.target.value)} required={Boolean(canConfirmPending)}>
         <option value="">{storageLocations.length ? '選択してください' : '選択できる倉庫がありません'}</option>
         {storageLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
       </select></label>}
-      {selectedStatement && !editor.pending && <label>保管先倉庫<span className="purchase-statement-read-value">{statementWarehouse(selectedStatement)}</span></label>}
+      {selectedStatement && !editor.pending && <label className={statementWarehouse(selectedStatement) === '―' ? 'purchase-statement-warehouse-missing' : undefined}>保管先倉庫<span className="purchase-statement-read-value">{statementWarehouse(selectedStatement) === '―' ? '未選択' : statementWarehouse(selectedStatement)}</span></label>}
       <label>支払方法<select value={editor.header.paymentMethod} onChange={(event) => updateHeader('paymentMethod', event.target.value)}><option value=""></option><option value="cash">現金</option><option value="transfer">振込</option></select></label>
       <label className="purchase-statement-tax-field">税率（%）<input type="number" min="0" step="0.001" inputMode="decimal" value={editor.header.taxRate} onChange={(event) => updateHeader('taxRate', event.target.value)} /></label>
       <label className="purchase-statement-tax-field">消費税額<span className="purchase-statement-calculation-pair"><MoneyInput ariaLabel="消費税額" value={editor.header.taxAmount} onChange={(value) => updateHeader('taxAmount', value)} /><CalculationValue label="計算目安" value={calculatedTaxReference(editor.items.map(item => ({ productName: item.productName, amount: nullableNumber(item.amount) })), nullableNumber(editor.header.taxRate), editor.header.taxTreatment)} /></span></label>
@@ -1313,22 +1343,22 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
       <div className="purchase-statement-table-wrap"><table><thead><tr><th>行</th><th>産年</th><th>産地</th><th>品名</th><th>数量</th><th>単位</th><th>単価</th><th>金額</th><th></th></tr></thead><tbody>{editor.items.map((item, index) => <tr key={index}>
         <td data-label="行">{index + 1}</td>
         <td data-label="産年"><JapaneseCropYearInput value={item.cropYear} onChange={(value) => updateItem(index, 'cropYear', value)} /></td>
-        <td data-label="産地"><input list="statement-origin-list" value={item.origin} onChange={(event) => updateItem(index, 'origin', event.target.value)} /></td>
-        <td data-label="品名"><input list="statement-product-list" value={item.productName} onChange={(event) => updateItem(index, 'productName', event.target.value)} required /></td>
-        <td data-label="数量"><input type="number" min="0.001" step="0.001" inputMode="decimal" value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} required={item.productName.trim() !== '免税'} /></td>
-        <td data-label="単位"><input value={item.unit} onChange={(event) => updateItem(index, 'unit', event.target.value)} /></td>
-        <td data-label="単価"><MoneyInput value={item.unitPrice} onChange={(value) => updateItem(index, 'unitPrice', value)} /></td>
-        <td data-label="金額" className={itemAmountMismatch(item) ? 'calculation-mismatch' : ''}><MoneyInput value={item.amount} onChange={(value) => updateItem(index, 'amount', value)} required={item.productName.trim() === '免税'} />{item.productName.trim() === '免税' ? <small>マイナス金額で入力</small> : <CalculationValue value={calculatedItemAmount(item)} />}{itemAmountMismatch(item) && <small>数量×単価と不一致</small>}</td>
+        <td data-label="産地"><input list="statement-origin-list" style={detailFieldSize(item.origin, 4)} value={item.origin} onChange={(event) => updateItem(index, 'origin', event.target.value)} /></td>
+        <td data-label="品名"><input list="statement-product-list" style={detailFieldSize(item.productName, 8)} value={item.productName} onChange={(event) => updateItem(index, 'productName', event.target.value)} required /></td>
+        <td data-label="数量"><input type="number" min="0.001" step="0.001" inputMode="decimal" style={detailFieldSize(item.quantity, 4)} value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} required={item.productName.trim() !== '免税'} /></td>
+        <td data-label="単位"><input style={detailFieldSize(item.unit, 3)} value={item.unit} onChange={(event) => updateItem(index, 'unit', event.target.value)} /></td>
+        <td data-label="単価"><MoneyInput compact value={item.unitPrice} onChange={(value) => updateItem(index, 'unitPrice', value)} /></td>
+        <td data-label="金額" className={itemAmountMismatch(item) ? 'calculation-mismatch' : ''}><MoneyInput compact value={item.amount} onChange={(value) => updateItem(index, 'amount', value)} required={item.productName.trim() === '免税'} />{item.productName.trim() === '免税' ? <small>マイナス金額で入力</small> : <CalculationValue value={calculatedItemAmount(item)} />}{itemAmountMismatch(item) && <small>数量×単価と不一致</small>}</td>
         <td><button className="icon-button delete-icon" type="button" title="明細を削除" aria-label={`${index + 1}行目を削除`} onClick={() => removeItem(index)} disabled={busy || editor.items.length === 1}><Trash2 size={17} /></button></td>
       </tr>)}</tbody></table></div>
     </section>
     <div className="modal-actions">
       {editor.pending && selectedStatement && canDeleteStatement(selectedStatement) && <button className="danger-button" type="button" onClick={() => void deleteStatement(selectedStatement)} disabled={busy}><Trash2 size={17} />削除</button>}
-      <button className="secondary-button" type="button" onClick={() => { closeImage(false); setEditor(null); setSelectedStatement(null) }} disabled={busy}>取消</button>
+      <button className="secondary-button" type="button" onClick={closeEditor} disabled={busy}>取消</button>
       <button className={canConfirmPending ? 'secondary-button' : 'primary-button'} type="submit" disabled={busy}><Save size={18} />
         {busy ? '処理中...' : editor.pending ? '修正を保存' : editor.id ? '仕切書を保存' : '確認待ちに保存'}
       </button>
-      {editor.pending && canConfirmPending && <button className="primary-button" type="button" onClick={() => void saveStatement()}
+      {editor.pending && canConfirmPending && <button className="primary-button" type="button" onClick={() => void runStatementSave(saveStatement)}
         disabled={busy || (editor.sourceType === 'camera' && !selectedStatement?.image_path)}><Check size={18} />確認して確定</button>}
     </div>
     <datalist id="statement-recipient-list">{suggestions('recipient').map((value) => <option value={value} key={value} />)}</datalist>
@@ -1353,7 +1383,7 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
           <div><dt>担当者</dt><dd>{selectedStatement.recipient || '―'}</dd></div>
           <div><dt>仕入先</dt><dd>{selectedStatement.issuer || '―'}</dd></div>
           <div><dt>登録番号</dt><dd>{selectedStatement.invoice_number || '―'}</dd></div>
-          <div><dt>保管先倉庫</dt><dd>{statementWarehouse(selectedStatement)}</dd></div>
+          <div className={statementWarehouse(selectedStatement) === '―' ? 'purchase-statement-warehouse-missing' : undefined}><dt>保管先倉庫</dt><dd>{statementWarehouse(selectedStatement) === '―' ? '未選択' : statementWarehouse(selectedStatement)}</dd></div>
           <div><dt>支払方法</dt><dd>{paymentMethodLabel(selectedStatement.payment_method)}</dd></div>
           <div className="purchase-statement-tax-field"><dt>税率</dt><dd>{selectedStatement.tax_rate == null ? '―' : `${selectedStatement.tax_rate}%`}</dd></div>
           <div className="purchase-statement-tax-field"><dt>消費税額</dt><dd className="purchase-statement-calculation-pair"><span>{formatMoney(selectedStatement.tax_amount) || '―'}</span><CalculationValue label="計算目安" value={calculatedTaxReference(selectedStatement.items.map(item => ({ productName: item.product_name, amount: item.amount })), selectedStatement.tax_rate, selectedStatement.tax_treatment)} /></dd></div>
@@ -1479,7 +1509,12 @@ export function PurchaseStatementManager({ mode, workerId, canOperate, isAdmin, 
         </form><button className="primary-button" type="button" onClick={() => void savePurchaseInventoryMasterGroup()} disabled={busy || purchaseInventoryMasters.length === 0}><Save size={17} />変更を保存</button></div>
       </section>}
       </div>}
-    {duplicateStatement && editor && <div className="modal-backdrop" role="presentation"><section className="registration-modal purchase-statement-duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-statement-duplicate-title"><div className="modal-header"><div><h2 id="purchase-statement-duplicate-title">同じ仕切書№が登録されています</h2><p>仕切書№「{duplicateStatement.document_number}」は{formatJapaneseDate(duplicateStatement.statement_date)}に登録済みです。</p></div></div><p>現在の内容で既存の仕切書を上書きしますか？</p><div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setDuplicateStatement(null)} disabled={busy}>キャンセル</button><button className="primary-button" type="button" onClick={() => void persistStatement(duplicateStatement.id)} disabled={busy}><Save size={18} />{busy ? '上書き中...' : '上書き'}</button></div></section></div>}
+    {duplicateStatement && editor && <div className="modal-backdrop" role="presentation"><section className="registration-modal purchase-statement-duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-statement-duplicate-title"><div className="modal-header"><div><h2 id="purchase-statement-duplicate-title">同じ仕切書№が登録されています</h2><p>仕切書№「{duplicateStatement.document_number}」は{formatJapaneseDate(duplicateStatement.statement_date)}に登録済みです。</p></div></div><p>現在の内容で既存の仕切書を上書きしますか？</p><div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setDuplicateStatement(null)} disabled={busy}>キャンセル</button><button className="primary-button" type="button" onClick={() => void runStatementSave(() => persistStatement(duplicateStatement.id))} disabled={busy}><Save size={18} />{busy ? '上書き中...' : '上書き'}</button></div></section></div>}
+    {confirmationError && <dialog ref={confirmationErrorDialogRef} className="registration-modal purchase-statement-confirm-error-modal" role="alertdialog" aria-labelledby="statement-confirm-error-title" aria-describedby="statement-confirm-error-message" onClose={() => setConfirmationError('')}>
+      <h2 id="statement-confirm-error-title">仕切書を確定できませんでした</h2>
+      <p id="statement-confirm-error-message">{confirmationError}</p>
+      <div className="purchase-statement-confirm-error-actions"><button className="primary-button" type="button" autoFocus onClick={() => confirmationErrorDialogRef.current?.close()}>閉じる</button></div>
+    </dialog>}
     {viewingImageUrl && <dialog ref={imageDialogRef} className="registration-modal purchase-statement-image-modal" aria-label="保存した仕切書画像"
       onClose={() => closeImage()}
       onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>

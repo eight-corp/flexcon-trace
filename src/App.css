@@ -390,6 +390,8 @@
 .purchase-statement-edit-screen { min-width: 0; }
 .purchase-statement-edit-screen .purchase-statement-editor { min-width: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .purchase-statement-editor-heading, .purchase-statement-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.purchase-statement-editor-title { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.purchase-statement-editor-title > button { flex: none; white-space: nowrap; }
 .purchase-statement-editor-heading h2, .purchase-statement-editor-heading p, .purchase-statement-section-heading h3 { margin: 0; }
 .purchase-statement-editor .modal-actions { flex-wrap: wrap; justify-content: flex-start; }
 .purchase-statement-title-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
@@ -419,6 +421,9 @@
 .purchase-statement-common-grid input, .purchase-statement-common-grid select { width: 100%; }
 .purchase-statement-common-grid small, .purchase-statement-table-wrap small { display: block; margin-top: 3px; font-size: 12px; }
 .purchase-statement-read-value { display: flex; align-items: center; min-height: 38px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #eef1ef; overflow-wrap: anywhere; }
+.purchase-statement-warehouse-missing, .purchase-statement-warehouse-missing select, .purchase-statement-warehouse-missing dd { color: #b91c1c; font-weight: 700; }
+.purchase-statement-warehouse-missing select { border-color: #b91c1c; background: #fff5f5; }
+.purchase-statement-warehouse-missing select option:not([value=""]) { color: var(--ink); }
 .purchase-statement-calculation-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, .86fr); align-items: stretch; gap: 4px; min-width: 0; }
 .purchase-statement-calculation-pair > input { min-width: 0; }
 .purchase-statement-calculation-value { display: grid; align-content: center; gap: 2px; min-width: 0; padding: 4px 6px; border: 1px solid #dce2dd; border-radius: 4px; background: #f5f7f5; color: #344138; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -435,31 +440,13 @@
   .purchase-statement-information-layout.has-preview :is(.purchase-statement-common-grid, .purchase-statement-detail-summary) > * { grid-column: 1 / -1; }
   .purchase-statement-information-layout.has-preview :is(.purchase-statement-common-grid, .purchase-statement-detail-summary) > .purchase-statement-tax-field { grid-column: auto; }
 }
-@media (min-width: 761px) {
-  .purchase-statement-editor .purchase-statement-table-wrap table,
-  .purchase-statement-detail-screen .purchase-statement-table-wrap table { table-layout: fixed; }
-  .purchase-statement-details th:nth-child(1) { width: 42px; }
-  .purchase-statement-details th:nth-child(2) { width: 152px; }
-  .purchase-statement-details th:nth-child(3) { width: 115px; }
-  .purchase-statement-details th:nth-child(5) { width: 108px; }
-  .purchase-statement-details th:nth-child(6) { width: 78px; }
-  .purchase-statement-details th:nth-child(7) { width: 115px; }
-  .purchase-statement-details th:nth-child(8) { width: 140px; }
-  .purchase-statement-details th:nth-child(9) { width: 48px; }
-  .purchase-statement-details td:nth-child(4) { overflow-wrap: anywhere; }
-  .purchase-statement-editor .purchase-statement-details td[data-label="数量"] input,
-  .purchase-statement-editor .purchase-statement-details td[data-label="単価"] input,
-  .purchase-statement-editor .purchase-statement-details td[data-label="金額"] input { text-align: right; }
-}
 .purchase-statement-editor .calculation-mismatch, .purchase-statement-editor .calculation-mismatch input { color: #b91c1c; font-weight: 900; }
 .purchase-statement-editor .calculation-mismatch input { border-color: #b91c1c; background: #fff5f5; }
 .purchase-statement-date-warning, .purchase-statement-date-warning input { color: #b91c1c; font-weight: 700; }
 .purchase-statement-date-warning input { border-color: #b91c1c; }
-.purchase-statement-table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
-.purchase-statement-table-wrap table { width: 100%; min-width: 940px; border-collapse: collapse; }
-.purchase-statement-detail-screen .purchase-statement-table-wrap table { width: 100%; min-width: 720px; }
-.purchase-statement-detail-screen .purchase-statement-table-wrap td:first-child,
-.purchase-statement-detail-screen .purchase-statement-table-wrap td:last-child { width: auto; }
+.purchase-statement-details { grid-template-columns: minmax(0, 1fr); }
+.purchase-statement-table-wrap { width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; overscroll-behavior-inline: contain; }
+.purchase-statement-table-wrap table { width: max-content; min-width: 0; table-layout: auto; border-collapse: collapse; }
 .purchase-statement-table-wrap th, .purchase-statement-table-wrap td { padding: 6px; border-right: 1px solid #e4e8e5; border-bottom: 1px solid var(--line); text-align: left; }
 .purchase-statement-table-wrap th { background: #eef2ee; text-align: center; white-space: nowrap; }
 .purchase-statement-table-wrap input { width: 100%; min-width: 74px; height: 34px; margin: 0; }
@@ -469,8 +456,35 @@
 .purchase-statement-details .japanese-crop-year-input > input { width: 42px; min-width: 38px; flex-basis: 42px; }
 .purchase-statement-details .japanese-crop-year-input > select { min-width: 52px; flex-basis: 52px; }
 .purchase-statement-details .japanese-crop-year-input[data-calendar-mode="seireki"] > input { width: 76px; min-width: 72px; flex-basis: 76px; }
-.purchase-statement-table-wrap td:first-child { width: 44px; text-align: center; }
-.purchase-statement-table-wrap td:last-child { width: 48px; text-align: center; }
+.purchase-statement-table-wrap td[data-label="行"], .purchase-statement-editor .purchase-statement-table-wrap td:last-child { text-align: center; }
+@media (min-width: 600px), (pointer: fine) {
+  .purchase-statement-details th, .purchase-statement-details td { padding: 5px 6px; white-space: nowrap; overflow-wrap: normal; }
+  .purchase-statement-details .purchase-statement-calculation-value { white-space: nowrap; overflow-wrap: normal; }
+  .purchase-statement-editor .purchase-statement-details td > input { width: calc(var(--statement-detail-input-width, 4ch) + 16px); min-width: 0; padding-inline: 6px; }
+  .purchase-statement-editor .purchase-statement-details td > input[list] { width: calc(var(--statement-detail-input-width, 4ch) + 30px); }
+  .purchase-statement-details .japanese-crop-year-input { width: max-content; }
+  .purchase-statement-details .japanese-crop-year-input > select { width: 62px; flex: 0 0 62px; }
+  .purchase-statement-editor .purchase-statement-details td[data-label="数量"] input,
+  .purchase-statement-editor .purchase-statement-details td[data-label="単価"] input,
+  .purchase-statement-editor .purchase-statement-details td[data-label="金額"] input { text-align: right; }
+  @supports (field-sizing: content) {
+    .purchase-statement-editor .purchase-statement-details td > input { field-sizing: content; width: auto; min-width: calc(var(--statement-detail-input-minimum, 4ch) + 16px); }
+    .purchase-statement-editor .purchase-statement-details td > input[list] { width: auto; min-width: calc(var(--statement-detail-input-minimum, 4ch) + 30px); }
+  }
+}
+@media (max-width: 599px) and (pointer: coarse) {
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap { overflow: visible; border: 0; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap table { display: block; width: 100%; min-width: 0; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap thead { display: none; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap tbody { display: grid; gap: 9px; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 6px; background: #f8faf8; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td { display: grid; width: auto; padding: 0; border: 0; text-align: left; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td::before { content: attr(data-label); margin-bottom: 2px; color: var(--muted); font-size: 11px; font-weight: 700; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td:first-child, .purchase-statement-editor .purchase-statement-table-wrap td:last-child { grid-column: 1 / -1; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td:first-child { display: block; color: var(--green-dark); font-weight: 800; }
+  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td:first-child::before { content: "明細 "; }
+  .purchase-statement-editor .purchase-statement-table-wrap td:last-child { justify-items: end; }
+}
 .purchase-statement-list-count { color: var(--muted); font-size: 13px; font-weight: 700; text-align: right; }
 .purchase-statement-filters { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px 16px; align-items: end; margin-bottom: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .purchase-statement-filters label, .purchase-filter-date { display: grid; gap: 5px; min-width: 0; margin: 0; }
@@ -602,6 +616,13 @@
 .purchase-statement-master-table .checkbox-field.compact { display: inline-flex; justify-content: center; }
 .purchase-statement-master-table .empty-state { padding: 18px; text-align: center; }
 .purchase-statement-duplicate-modal { width: min(100%, 520px); }
+.registration-modal.purchase-statement-confirm-error-modal { position: fixed; inset: 0; width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 32px); margin: auto; border: 0; border-radius: 8px; padding: 20px; gap: 12px; }
+.purchase-statement-confirm-error-modal:not([open]) { display: none; }
+.purchase-statement-confirm-error-modal::backdrop { background: rgba(17, 24, 19, .62); }
+.purchase-statement-confirm-error-modal h2, .purchase-statement-confirm-error-modal p { margin: 0; }
+.purchase-statement-confirm-error-modal p { color: var(--red); white-space: pre-line; overflow-wrap: anywhere; }
+.purchase-statement-confirm-error-actions { display: flex; justify-content: flex-end; }
+.purchase-statement-confirm-error-actions button { min-width: 96px; }
 .inventory-mode-switch, .inventory-view-tabs { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: #eef2ee; }
 .inventory-mode-switch { margin-bottom: 0; }
 .inventory-entry-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
@@ -1432,17 +1453,6 @@ table thead th { text-align: center !important; }
   .purchase-statement-common-grid > label, .purchase-statement-detail-summary > div { grid-template-columns: 96px minmax(0, 1fr); gap: 5px; }
   .purchase-statement-calculation-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .purchase-statement-editor { padding: 12px; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap { overflow: visible; border: 0; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap table { display: block; min-width: 0; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap thead { display: none; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap tbody { display: grid; gap: 9px; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 6px; background: #f8faf8; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td { display: grid; width: auto; padding: 0; border: 0; text-align: left; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td::before { content: attr(data-label); margin-bottom: 2px; color: var(--muted); font-size: 11px; font-weight: 700; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td:first-child, .purchase-statement-editor .purchase-statement-table-wrap td:last-child { grid-column: 1 / -1; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td:first-child { display: block; color: var(--green-dark); font-weight: 800; }
-  :is(.purchase-statement-editor, .purchase-statement-detail-screen) .purchase-statement-table-wrap td:first-child::before { content: "明細 "; }
-  .purchase-statement-editor .purchase-statement-table-wrap td:last-child { justify-items: end; }
   .purchase-statement-overview-wrap { max-height: calc(100dvh - 260px); min-height: 240px; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
   .purchase-statement-detail-screen { padding: 0; }
   .purchase-statement-detail-heading { align-items: flex-start; flex-direction: column; }

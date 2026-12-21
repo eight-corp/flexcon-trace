@@ -5,6 +5,55 @@ import { chromium } from 'playwright'
 import { purchaseStatementDatabase, applyCurrentPurchaseStatementReviewMigrations, seedStatementWarehouse, statementWarehouseId, statementWarehouseName, validHeader, validItems } from './fixtures/purchaseStatementDatabase.mjs'
 
 const root = path.resolve('dist')
+const longProductName = '追加品目（乾燥にんにく規格別まとめ商品）'
+
+async function checkConfirmationError(page, message) {
+  const popup = page.getByRole('alertdialog', { name: '仕切書を確定できませんでした' })
+  await popup.getByText(message, { exact: true }).waitFor()
+  assert.equal(await popup.evaluate(element => element.open), true)
+  await popup.getByRole('button', { name: '閉じる', exact: true }).click()
+  await popup.waitFor({ state: 'detached' })
+}
+
+async function checkCompactStatementDetails(page, panel, label) {
+  const originalViewport = page.viewportSize()
+  const tableWrap = panel.locator('.purchase-statement-details .purchase-statement-table-wrap')
+  let naturalWidth = 0
+  try {
+    for (const width of [1440, 1024, 768, 640, 500]) {
+      await page.setViewportSize({ width, height: originalViewport.height })
+      const layout = await tableWrap.evaluate(wrap => {
+        const table = wrap.querySelector('table')
+        return {
+          tableWidth: table.getBoundingClientRect().width,
+          visibleWidth: wrap.clientWidth,
+          scrollWidth: wrap.scrollWidth,
+          scrollStyle: getComputedStyle(wrap).overflowX,
+          pageWidth: document.documentElement.scrollWidth,
+          noWrap: Array.from(table.querySelectorAll('th, td')).every(cell => getComputedStyle(cell).whiteSpace === 'nowrap'),
+        }
+      })
+      assert.ok(layout.noWrap, `${label} ${width}px: columns do not wrap`)
+      assert.equal(layout.scrollStyle, 'auto')
+      assert.ok(layout.pageWidth <= width + 1, JSON.stringify(layout))
+      if (width === 1440) {
+        naturalWidth = layout.tableWidth
+        assert.ok(naturalWidth < layout.visibleWidth, 'table only uses the width its columns require')
+        assert.equal(layout.scrollWidth, layout.visibleWidth)
+      } else {
+        assert.ok(Math.abs(layout.tableWidth - naturalWidth) <= 2, JSON.stringify(layout))
+        if (layout.tableWidth > layout.visibleWidth) {
+          assert.ok(layout.scrollWidth > layout.visibleWidth, JSON.stringify(layout))
+          assert.ok(await tableWrap.evaluate(wrap => { wrap.scrollLeft = wrap.scrollWidth; const reached = wrap.scrollLeft; wrap.scrollLeft = 0; return reached }) > 0)
+        }
+      }
+      if (width === 768) assert.ok(layout.scrollWidth > layout.visibleWidth, 'a long detail table scrolls inside its own container on a tablet')
+      if (width === 768 && process.env.QA_ARTIFACTS) await tableWrap.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `compact-${label}-tablet.png`) })
+    }
+  } finally {
+    await page.setViewportSize(originalViewport)
+  }
+}
 
 async function showStatementNavigation(page) {
   await page.locator('.statement-navigation-toggle').waitFor({ state: 'attached' })
@@ -111,6 +160,7 @@ try {
     let reads = 0
     let payloadFailuresRemaining = 0
     let rejectLargeUpload = false
+    let rejectConfirmation = false
     let loseUploadResponse = false
     const enqueueAttempts = []
     let imageUrl = ''
@@ -151,6 +201,10 @@ try {
           let body
           if (name === 'business_session') body = { ok: true, workerId: actor, workerName: actor, permissions: { purchase_statements: actor === 'viewer' || actor === 'admin' ? actor : 'operator' } }
           else if (name === 'flexcon_list_purchase_inventory_master') body = []
+          else if (name === 'flexcon_confirm_purchase_statement' && rejectConfirmation) {
+            rejectConfirmation = false
+            return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: '一時的に確定できませんでした。' }) })
+          }
           else if (name === 'flexcon_list_purchase_statement_jobs') body = (await rpc(actor, name, args)).filter(job => !dismissedJobs.has(job.id))
           else if (name === 'flexcon_dismiss_failed_purchase_statement_job') {
             assert.equal(actor, 'reviewer')
@@ -455,7 +509,7 @@ try {
       await readerEditor.getByRole('alert').filter({ hasText: '免税額の入力が必須' }).waitFor()
       await readerEditor.getByRole('button', { name: '明細を追加', exact: true }).click()
       const added = readerEditor.locator('.purchase-statement-details tbody tr').last()
-      await added.locator('td[data-label="品名"] input').fill('追加品目')
+      await added.locator('td[data-label="品名"] input').fill(longProductName)
       await added.locator('td[data-label="単価"] input').fill('150.25')
       await added.locator('td[data-label="数量"] input').fill('2')
       const addedAmount = added.locator('td[data-label="金額"] input')
@@ -503,6 +557,10 @@ try {
       await row.locator('td').first().click()
       const dialog = reviewer.getByRole('region', { name: '仕切書を確認', exact: true })
       await dialog.waitFor()
+      const warehouseSelect = dialog.getByLabel('保管先倉庫', { exact: true })
+      assert.equal(await warehouseSelect.inputValue(), '')
+      assert.equal(await warehouseSelect.getAttribute('aria-invalid'), 'true')
+      assert.equal(await warehouseSelect.evaluate(element => getComputedStyle(element).color), 'rgb(185, 28, 28)')
       await dialog.locator('.purchase-statement-date-warning input[type=text]').waitFor()
       assert.equal(await dialog.getByLabel('担当者', { exact: true }).inputValue(), 'Reader')
       assert.equal(await dialog.getByText('荷姿', { exact: true }).count(), 0)
@@ -523,6 +581,7 @@ try {
       if (width === 1440) assert.ok(preview.x + preview.width <= fields.x, 'image is left of statement information')
       else assert.ok(preview.y + preview.height <= fields.y, 'mobile preview is above statement information')
       assert.ok(lines.y >= Math.max(fields.y + fields.height, preview.y + preview.height), 'item table is below image and information')
+      if (width === 1440) await checkCompactStatementDetails(reviewer, dialog, 'editor')
       if (process.env.QA_ARTIFACTS) await dialog.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-detail-layout-${width}.png`) })
       const reviewImageTab = await openStatementImageTab(reviewer, editorImage)
       assert.equal(imageRequests, 4)
@@ -547,15 +606,24 @@ try {
       assert.equal(await total.inputValue(), '2,450.5')
       await total.fill('2200')
       await dialog.getByRole('button', { name: '確認して確定', exact: true }).click()
+      await checkConfirmationError(reviewer, '税込合計金額が明細と消費税区分に基づく計算結果（2,450.5円）と一致しません。')
       await dialog.getByText('税込合計金額が明細と消費税区分に基づく計算結果（2,450.5円）と一致しません。', { exact: true }).waitFor()
       await total.click(); await total.fill('2450.5')
       assert.equal(await total.inputValue(), '2450.5')
       if (process.env.QA_ARTIFACTS) await reviewer.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-review-${width}.png`) })
       await dialog.getByRole('button', { name: '確認して確定', exact: true }).click()
+      await checkConfirmationError(reviewer, '保管先倉庫を選択してください。')
       assert.equal((await dialog.getByRole('alert').allTextContents()).join(' '), '保管先倉庫を選択してください。')
       await dialog.getByRole('alert').filter({ hasText: '保管先倉庫を選択してください。' }).waitFor()
-      await dialog.getByLabel('保管先倉庫', { exact: true }).selectOption(statementWarehouseId)
+      await warehouseSelect.selectOption(statementWarehouseId)
+      assert.equal(await warehouseSelect.getAttribute('aria-invalid'), null)
+      assert.notEqual(await warehouseSelect.evaluate(element => getComputedStyle(element).color), 'rgb(185, 28, 28)')
       const confirmButton = dialog.getByRole('button', { name: '確認して確定', exact: true })
+      rejectConfirmation = true
+      await confirmButton.click()
+      await checkConfirmationError(reviewer, '一時的に確定できませんでした。')
+      assert.equal(await warehouseSelect.inputValue(), statementWarehouseId)
+      assert.equal((await total.inputValue()).replaceAll(',', ''), '2450.5')
       await confirmButton.click()
       await dialog.waitFor({ state: 'detached' })
       assert.equal(reviewImageTab.isClosed(), false)
@@ -571,7 +639,7 @@ try {
       assert.equal(result.confirmed_by_worker_id, 'reviewer')
       assert.equal(Number(result.total_amount), 2450.5)
       const confirmedItems = await db.query('select product_name,amount from public.flexcon_purchase_statement_items where statement_id=$1 order by line_no', [result.id])
-      assert.deepEqual(confirmedItems.rows.map(item => [item.product_name, Number(item.amount)]), [['青天のへきれき', 2000], ['追加品目', 300.5], ['免税', -50]])
+      assert.deepEqual(confirmedItems.rows.map(item => [item.product_name, Number(item.amount)]), [['青天のへきれき', 2000], [longProductName, 300.5], ['免税', -50]])
       assert.equal(result.storage_location_name, statementWarehouseName)
       assert.equal((await db.query('select package_type from public.flexcon_purchase_statement_items where statement_id=$1', [result.id])).rows[0].package_type, '')
       assert.equal(await reviewer.getByRole('button', { name: '101', exact: true }).count(), 1)
@@ -585,6 +653,7 @@ try {
       const confirmedPreview = await confirmedDetail.locator('.purchase-statement-preview').boundingBox()
       if (width === 1440) assert.ok(confirmedPreview.x + confirmedPreview.width <= confirmedFields.x)
       else assert.ok(confirmedPreview.y + confirmedPreview.height <= confirmedFields.y)
+      if (width === 1440) await checkCompactStatementDetails(reviewer, confirmedDetail, 'confirmed')
       if (process.env.QA_ARTIFACTS) await confirmedDetail.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `statement-confirmed-layout-${width}.png`) })
       const confirmedImageTab = await openStatementImageTab(reviewer, confirmedDetail.locator('button.purchase-statement-file-link'))
       await confirmedImageTab.close()
@@ -753,7 +822,13 @@ try {
       assert.equal(await viewer.getByRole('button', { name: '確認・修正', exact: true }).count(), 0)
       assert.equal(await viewer.getByRole('button', { name: '削除', exact: true }).count(), 0)
       await reader.getByRole('button', { name: '101', exact: true }).click()
-      assert.equal(await reader.getByRole('region', { name: '仕切書を確認', exact: true }).locator('input[value="免税"]').count(), 1)
+      const exemptInput = reader.getByRole('region', { name: '仕切書を確認', exact: true }).locator('input[value="免税"]')
+      await exemptInput.waitFor()
+      assert.equal(await exemptInput.count(), 1)
+      await reader.getByRole('region', { name: '仕切書を確認', exact: true }).getByRole('button', { name: '一覧に戻る', exact: true }).click()
+      await reader.getByRole('button', { name: '101', exact: true }).waitFor()
+      await reader.getByRole('button', { name: '101', exact: true }).click()
+      await exemptInput.waitFor()
       reader.once('dialog', prompt => prompt.accept())
       await reader.getByRole('region', { name: '仕切書を確認', exact: true }).getByRole('button', { name: '削除', exact: true }).click()
       await reader.getByRole('status').filter({ hasText: '仕切書を削除しました。' }).waitFor()
