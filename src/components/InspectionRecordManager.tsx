@@ -1248,6 +1248,16 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       uninspected: total.uninspected + row.uninspectedQuantity,
     }), { inspected: 0, uninspected: 0 })
     const formatQuantity = (quantity: number) => `${quantity.toLocaleString()}kg`
+    const renderTotalRow = (label: string, targetRows: InspectionProgressRow[]) => {
+      const inspected = targetRows.reduce((sum, row) => sum + row.inspectedQuantity, 0)
+      const uninspected = targetRows.reduce((sum, row) => sum + row.uninspectedQuantity, 0)
+      return <tr><th scope="row" colSpan={4}>{label}</th>
+        {inspectionAggregateGrades.map(grade => <td className="numeric-cell" key={grade}>{formatQuantity(targetRows.reduce((sum, row) => sum + (row.inspectedByGrade[grade] ?? 0), 0))}</td>)}
+        <td className="numeric-cell">{formatQuantity(inspected)}</td>
+        <td className="numeric-cell">{formatQuantity(uninspected)}</td>
+        <td className="inspection-progress-total numeric-cell">{formatQuantity(inspected + uninspected)}</td>
+      </tr>
+    }
     const renderHeader = (column: typeof aggregateColumns[number]) => <th key={column.key} className={column.numeric ? 'numeric-cell' : undefined}><div className="shipment-column-heading inspection-aggregate-column-heading"><span>{column.label}</span><TableColumnFilter label={column.label} values={[...new Set(inspectionProgressRows.map(row => inspectionAggregateDisplayValue(row, column.key, calendarMode)))].sort((left, right) => left.localeCompare(right, 'ja', { numeric: true }))} selectedValues={aggregateFilters.columnFilters[column.key]} onChange={values => changeAggregateColumnFilter(column.key, values)} textValue={aggregateFilters.textFilters[column.key] ?? ''} onTextChange={value => changeAggregateTextFilter(column.key, value)} openRight={column.key === 'fiscalYear' || column.key === 'origin'} /></div></th>
     return <section key={origin} className="inspection-aggregate-prefecture" aria-label={`${origin}の集計`}>
       <div className="section-title"><h3>{origin}</h3><div className="inspection-progress-totals"><span>検査済み <strong>{totals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{totals.uninspected.toLocaleString()}kg</strong></span></div></div>
@@ -1269,12 +1279,10 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
           })
         })}
         {rows.length === 0 && <tr><td colSpan={aggregateColumns.length + 1} className="empty-state">該当する検査記録はありません</td></tr>}</tbody>
-        <tfoot><tr><th scope="row" colSpan={4}>合計</th>
-          {inspectionAggregateGrades.map(grade => <td className="numeric-cell" key={grade}>{formatQuantity(rows.reduce((sum, row) => sum + (row.inspectedByGrade[grade] ?? 0), 0))}</td>)}
-          <td className="numeric-cell">{formatQuantity(totals.inspected)}</td>
-          <td className="numeric-cell">{formatQuantity(totals.uninspected)}</td>
-          <td className="inspection-progress-total numeric-cell">{formatQuantity(totals.inspected + totals.uninspected)}</td>
-        </tr></tfoot>
+        <tfoot>
+          {renderTotalRow('合計（飼料用玄米を含む）', rows)}
+          {renderTotalRow('合計（飼料用玄米を除く）', rows.filter(row => !isFeedRiceBrand(row.brand)))}
+        </tfoot>
       </table></div>
     </section>
   }
