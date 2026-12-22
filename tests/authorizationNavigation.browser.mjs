@@ -79,8 +79,10 @@ try {
         } else if (resource === 'flexcon_authorizations') {
           await new Promise(resolve => setTimeout(resolve, 80))
           body = currentRecords
-        } else if (resource === 'flexcon_inspection_flexcons' && url.searchParams.get('select') === 'authorization_id') {
-          body = [...protectedIds].map(id => ({ authorization_id: id }))
+        } else if (resource === 'flexcon_inspection_flexcons' && url.searchParams.get('select') === 'authorization_id,inspection_date,purchase_date') {
+          body = [...protectedIds].map(id => ({ authorization_id: id, inspection_date: '2026-10-01', purchase_date: '2026-09-30' }))
+        } else if (resource === 'flexcon_inspection_paper_bags' && url.searchParams.get('select') === 'authorization_id,inspection_date,purchase_date') {
+          body = [{ authorization_id: records[2].id, inspection_date: null, purchase_date: '2025-10-01' }]
         } else if (resource === 'flexcon_inspection_registrations') {
           body = [...registrationIds].map(id => ({ authorization_id: id }))
         } else if (resource === 'rpc/flexcon_delete_authorization') {
@@ -106,6 +108,7 @@ try {
       })
       const page = await context.newPage()
       page.on('pageerror', error => errors.push(error.message))
+      await page.clock.setFixedTime('2026-10-20T12:00:00+09:00')
       await page.goto('https://authorization.test/')
       await page.getByRole('button', { name: '委任状一覧', exact: true }).click()
       const table = page.locator('.authorization-table')
@@ -118,6 +121,14 @@ try {
       assert.deepEqual(highlightedNumbers, purchased.map(record => record.authorization_no))
       await inspectionFilter.click()
       assert.equal(await inspectionFilter.getAttribute('aria-pressed'), 'true')
+      assert.deepEqual(await numbers(), highlightedNumbers)
+      const year = page.getByRole('combobox', { name: '表示年度' })
+      await year.selectOption('2025')
+      assert.deepEqual(await numbers(), ['3'])
+      assert.equal(await dataRows.first().locator('.authorization-purchase-cell').innerText(), 'あり')
+      await year.selectOption('all')
+      assert.deepEqual(await numbers(), ['2', '3', ...highlightedNumbers.slice(1)])
+      await year.selectOption('2026')
       assert.deepEqual(await numbers(), highlightedNumbers)
       await inspectionFilter.click()
       assert.equal(await inspectionFilter.getAttribute('aria-pressed'), 'false')

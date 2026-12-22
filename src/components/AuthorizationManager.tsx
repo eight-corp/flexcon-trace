@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, ClipboardList, FileUp, Filter, FilterX, Plus, Printer, Save, Trash2, X } from 'lucide-react'
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
+import { loadAllRows } from '../lib/loadAllRows'
+import { inspectionReportingDate, matchesReportingPeriod } from '../lib/reportingPeriod'
+import { useReportingPeriod } from '../lib/reportingPeriodContext'
 import { authorizationAddError, sameAuthorizationPerson } from '../lib/authorizationValidation'
 import { AUTHORIZATION_COLUMNS, AUTHORIZATION_NO_COLLATOR, authorizationColumnValue, selectAuthorizations, withAuthorizationAddRow, type AuthorizationColumn, type AuthorizationFilters, type AuthorizationSort } from '../lib/authorizationTable'
 import type { AuthorizationRecord } from '../types'
@@ -109,16 +112,7 @@ const REQUIRED_IMPORT_HEADERS = [
   [36, '備考'],
 ] as const
 
-async function loadInspectionAuthorizationIds(table: 'flexcon_inspection_flexcons' | 'flexcon_inspection_paper_bags' | 'flexcon_inspection_registrations') {
-  const ids = new Set<string>()
-  const pageSize = 1000
-  for (let start = 0; ; start += pageSize) {
-    const { data, error } = await supabase.from(table).select('authorization_id').order('id').range(start, start + pageSize - 1)
-    if (error) return { ids: null, error }
-    for (const row of data ?? []) ids.add(row.authorization_id)
-    if ((data?.length ?? 0) < pageSize) return { ids, error: null }
-  }
-}
+type InspectionAuthorizationDate = { authorization_id: string; inspection_date: string | null; purchase_date: string }
 
 function cellText(value: CellValue | null | undefined): string {
   if (value === null || value === undefined) return ''
@@ -189,8 +183,12 @@ function AuthorizationColumnHeader({ column, sort, values, selectedValues, textV
 }
 
 export function AuthorizationManager({ workerId, isAdmin, listState, onListStateChange, listScrollRef, onOpenInspections }: Props) {
+  const reportingPeriod = useReportingPeriod()
   const [items, setItems] = useState<AuthorizationRecord[]>([])
-  const [inspectionTargetAuthorizationIds, setInspectionTargetAuthorizationIds] = useState<Set<string> | null>(null)
+  const [inspectionDates, setInspectionDates] = useState<InspectionAuthorizationDate[] | null>(null)
+  const inspectionTargetAuthorizationIds = useMemo(() => inspectionDates === null ? null : new Set(
+    inspectionDates.filter(row => matchesReportingPeriod(inspectionReportingDate(row), reportingPeriod)).map(row => row.authorization_id),
+  ), [inspectionDates, reportingPeriod])
   const [deleteProtectedAuthorizationIds, setDeleteProtectedAuthorizationIds] = useState<Set<string> | null>(null)
   const { sort, columnFilters, textFilters: columnTextFilters } = listState
   const purchaseFilter = columnFilters.purchase_status
@@ -254,9 +252,9 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   useEffect(() => {
     void Promise.all([
       supabase.from('flexcon_authorizations').select('*').order('authorization_no'),
-      loadInspectionAuthorizationIds('flexcon_inspection_flexcons'),
-      loadInspectionAuthorizationIds('flexcon_inspection_paper_bags'),
-      loadInspectionAuthorizationIds('flexcon_inspection_registrations'),
+      loadAllRows((from, to) => supabase.from('flexcon_inspection_flexcons').select('authorization_id,inspection_date,purchase_date').order('id').range(from, to)),
+      loadAllRows((from, to) => supabase.from('flexcon_inspection_paper_bags').select('authorization_id,inspection_date,purchase_date').order('id').range(from, to)),
+      loadAllRows((from, to) => supabase.from('flexcon_inspection_registrations').select('authorization_id').order('id').range(from, to)),
     ]).then(([authorizationResult, flexconResult, paperBagResult, registrationResult]) => {
       if (authorizationResult.error) {
         setDeleteProtectedAuthorizationIds(null)
@@ -271,25 +269,22 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       setRowForm({ ...EMPTY_FORM, authorization_no: nextAuthorizationNo(loadedItems) })
       setRecordsLoaded(true)
 
-      if (flexconResult.error || paperBagResult.error || !flexconResult.ids || !paperBagResult.ids) {
+      if (flexconResult.error || paperBagResult.error || !flexconResult.data || !paperBagResult.data) {
         setDeleteProtectedAuthorizationIds(null)
-        setInspectionTargetAuthorizationIds(null)
+        setInspectionDates(null)
         setNotice({ type: 'error', text: '仕入れ情報を取得できません。時間をおいて再読み込みしてください。' })
         return
       }
-      setInspectionTargetAuthorizationIds(new Set([
-        ...flexconResult.ids,
-        ...paperBagResult.ids,
-      ]))
-      if (registrationResult.error || !registrationResult.ids) {
+      const allInspectionDates = [...flexconResult.data, ...paperBagResult.data]
+      setInspectionDates(allInspectionDates)
+      if (registrationResult.error || !registrationResult.data) {
         setDeleteProtectedAuthorizationIds(null)
         setNotice({ type: 'error', text: '検査記録を確認できないため委任状を削除できません。再読み込みしてください。' })
         return
       }
       setDeleteProtectedAuthorizationIds(new Set([
-        ...flexconResult.ids,
-        ...paperBagResult.ids,
-        ...registrationResult.ids,
+        ...allInspectionDates.map(row => row.authorization_id),
+        ...registrationResult.data.map(row => row.authorization_id),
       ]))
     })
   }, [version])
