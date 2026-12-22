@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { loadAllRows } from '../lib/loadAllRows'
 import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseFiscalYearInput } from './JapaneseDateInput'
 import { annualInspectionHistory, expectedHarvestBales, formatBales, HISTORY_GRADES, YIELD_REGIONS, type FieldArea, type StandardYield, type YieldRegion } from '../lib/authorizationAnnualYield'
@@ -65,7 +67,40 @@ export function StandardYieldMaster({ workerId }: { workerId: string }) {
   </details>
 }
 
-export function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: { authorization: AuthorizationRecord; workerId: string; flexcons: FlexconInspection[]; bags: PaperBagInspection[] }) {
+export function AuthorizationAnnualYieldDialog({ authorization, workerId, onClose }: { authorization: AuthorizationRecord; workerId: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const [records, setRecords] = useState<{ flexcons: FlexconInspection[]; bags: PaperBagInspection[] } | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    dialogRef.current?.showModal()
+    const request = new AbortController()
+    void (async () => {
+      try {
+        const [flexcons, bags] = await Promise.all([
+          loadAllRows((from, to) => supabase.from('flexcon_inspection_flexcons').select('*').eq('authorization_id', authorization.id).order('id').range(from, to).abortSignal(request.signal)),
+          loadAllRows((from, to) => supabase.from('flexcon_inspection_paper_bags').select('*').eq('authorization_id', authorization.id).order('id').range(from, to).abortSignal(request.signal)),
+        ])
+        if (request.signal.aborted) return
+        if (flexcons.error || bags.error) throw flexcons.error || bags.error
+        setRecords({ flexcons: flexcons.data ?? [], bags: bags.data ?? [] })
+      } catch (error) {
+        if (!request.signal.aborted) setError(errorMessage(error))
+      }
+    })()
+    return () => request.abort()
+  }, [authorization.id])
+
+  return <dialog className="registration-modal authorization-history-dialog" ref={dialogRef} aria-label="検査実績" onClose={onClose}>
+    <div className="modal-header">
+      <div><h2>{authorization.full_name}　検査実績</h2><p>委任状№ {authorization.authorization_no}</p></div>
+      <button type="button" className="icon-button" aria-label="閉じる" onClick={() => dialogRef.current?.close()}><X size={20} /></button>
+    </div>
+    {error ? <p className="inline-error" role="alert">{error}</p> : records ? <AuthorizationAnnualYield authorization={authorization} workerId={workerId} flexcons={records.flexcons} bags={records.bags} /> : <p role="status">検査実績を読み込み中...</p>}
+  </dialog>
+}
+
+function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: { authorization: AuthorizationRecord; workerId: string; flexcons: FlexconInspection[]; bags: PaperBagInspection[] }) {
   const { formatCropYear } = useCalendarMode()
   const [areas, setAreas] = useState<FieldArea[]>([])
   const [standards, setStandards] = useState<StandardYield[]>([])

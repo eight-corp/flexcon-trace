@@ -171,12 +171,12 @@ try {
         assert.equal(await page.locator('.producer-inspection-page').count(), 0)
         await editor.getByRole('button', { name: '取消', exact: true }).click()
         assert.deepEqual(await wrap.evaluate(position), saved)
-        const box = await cell.boundingBox()
-        await page.mouse.click(Math.max(25, box.x + box.width / 2), box.y + box.height / 2)
-        await page.locator('.producer-inspection-page').waitFor()
-        const history = page.locator('.annual-yield-section')
-        await history.getByRole('heading', { name: '産年別検査実績・収穫見込み' }).waitFor()
         if (!fieldAreas.length) {
+          const historyButton = dataRows.nth(25).getByRole('button', { name: /の検査実績$/ })
+          await historyButton.click()
+          const history = page.getByRole('dialog', { name: '検査実績', exact: true })
+          await history.getByRole('heading', { name: '産年別検査実績・収穫見込み' }).waitFor()
+          assert.equal(await page.locator('.producer-inspection-page').count(), 0)
           await history.getByRole('button', { name: '圃場面積を設定' }).click()
           const yearInput = history.getByRole('spinbutton', { name: '年度' })
           const isWestern = await yearInput.getAttribute('min') === '2019'
@@ -185,7 +185,14 @@ try {
           await history.getByLabel('圃場面積（a）').fill('100')
           await history.getByRole('button', { name: '保存', exact: true }).click()
           await history.locator('tbody tr td').last().getByText('100', { exact: true }).waitFor()
+          await history.getByRole('button', { name: '閉じる', exact: true }).click()
+          await history.waitFor({ state: 'detached' })
+          await wrap.evaluate((el, saved) => { el.scrollLeft = saved.left; el.scrollTop = saved.top; window.scrollTo(saved.pageLeft, saved.pageTop) }, saved)
         }
+        const box = await cell.boundingBox()
+        await page.mouse.click(Math.max(25, box.x + box.width / 2), box.y + box.height / 2)
+        await page.locator('.producer-inspection-page').waitFor()
+        assert.equal(await page.locator('.annual-yield-section').count(), 0)
         await page.getByRole('button', { name: '委任状一覧へ戻る', exact: true }).click()
         await dataRows.first().waitFor()
         await page.waitForFunction(saved => {
