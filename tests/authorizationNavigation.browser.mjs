@@ -31,6 +31,7 @@ try {
     const currentRecords = [...records]
     const protectedIds = new Set(purchased.map(record => record.id))
     const registrationIds = new Set([records[2].id])
+    const fieldAreas = []
     let deletionCalls = 0
     try {
       await context.addInitScript(() => {
@@ -55,6 +56,16 @@ try {
         } else if (['rpc/flexcon_list_inspection_document_print_status', 'rpc/flexcon_inspection_document_print_status'].includes(resource)) {
           assert.equal(route.request().postDataJSON().p_printed_document, undefined)
           body = {}
+        } else if (resource === 'rpc/flexcon_list_standard_yields') {
+          body = [{ fiscal_year: 8, tsugaru: 600, nanbu: 540, iwate: 500 }]
+        } else if (resource === 'rpc/flexcon_list_authorization_field_areas') {
+          body = fieldAreas.filter(row => row.authorization_id === route.request().postDataJSON().p_authorization_id)
+        } else if (resource === 'rpc/flexcon_save_authorization_field_area') {
+          const args = route.request().postDataJSON()
+          assert.equal(args.p_region, 'tsugaru')
+          assert.equal(args.p_area_a, 100)
+          fieldAreas.push({ authorization_id: args.p_authorization_id, fiscal_year: args.p_fiscal_year, region: args.p_region, area_a: args.p_area_a })
+          body = null
         } else if (resource === 'flexcon_authorizations') {
           await new Promise(resolve => setTimeout(resolve, 80))
           body = currentRecords
@@ -163,6 +174,18 @@ try {
         const box = await cell.boundingBox()
         await page.mouse.click(Math.max(25, box.x + box.width / 2), box.y + box.height / 2)
         await page.locator('.producer-inspection-page').waitFor()
+        const history = page.locator('.annual-yield-section')
+        await history.getByRole('heading', { name: '産年別検査実績・収穫見込み' }).waitFor()
+        if (!fieldAreas.length) {
+          await history.getByRole('button', { name: '圃場面積を設定' }).click()
+          const yearInput = history.getByRole('spinbutton', { name: '年度' })
+          const isWestern = await yearInput.getAttribute('min') === '2019'
+          await yearInput.fill(isWestern ? '2026' : '8')
+          await history.getByLabel('地域').selectOption('tsugaru')
+          await history.getByLabel('圃場面積（a）').fill('100')
+          await history.getByRole('button', { name: '保存', exact: true }).click()
+          await history.locator('tbody tr td').last().getByText('100', { exact: true }).waitFor()
+        }
         await page.getByRole('button', { name: '委任状一覧へ戻る', exact: true }).click()
         await dataRows.first().waitFor()
         await page.waitForFunction(saved => {

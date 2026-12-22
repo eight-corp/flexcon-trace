@@ -9,6 +9,7 @@ import { useCalendarMode } from '../lib/calendarMode'
 import { matchesFilterText } from '../lib/tableFilters'
 import { JapaneseDateInput, JapaneseFiscalYearInput } from './JapaneseDateInput'
 import { InspectionNumberInput } from './InspectionNumberInput'
+import { AuthorizationAnnualYield } from './AuthorizationAnnualYield'
 import { INSPECTION_DOCUMENT_NAMES, InspectionPrintStatus, type InspectionDocument, type InspectionPrintCounts } from './InspectionPrintStatus'
 import { TableColumnFilter } from './TableColumnFilter'
 import { ToggleSwitch } from './ToggleSwitch'
@@ -1464,6 +1465,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         </div>)}
       </div>}
     </div>
+    {readOnly && <AuthorizationAnnualYield key={selectedAuthorization.id} authorization={selectedAuthorization} workerId={workerId} flexcons={selectedFlexcons} bags={selectedPaperBags} />}
     {renderFlexconSection('推フレ', selectedStandardFlexcons, 'standard')}
     {!readOnly && selectedRegistration && <section className="section-band inspection-batch-metadata">
       <form className="inspection-batch-metadata-form" onSubmit={(event) => void applyBatchMetadata(event)}>

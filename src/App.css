@@ -1216,6 +1216,16 @@
 .producer-inspection-page > .producer-inspection-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .producer-inspection-heading h1 { margin: 0; }
 .producer-inspection-heading p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.annual-yield-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.annual-yield-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.annual-yield-form label > input { width: 130px; }
+.annual-yield-table-wrap { overflow-x: auto; max-width: 100%; }
+.annual-yield-table { width: max-content; min-width: min(100%, 520px); border-collapse: collapse; font-size: 13px; }
+.annual-yield-table th, .annual-yield-table td { border: 1px solid var(--line); padding: 5px 8px; white-space: nowrap; vertical-align: middle; }
+.annual-yield-table th { text-align: center; background: #eef2ee; }
+.annual-yield-table td.numeric-cell { text-align: right; }
+.annual-yield-table .annual-yield-year-start td { border-top-color: #89968c; }
+.annual-yield-table .secondary-button { min-height: 28px; padding: 3px 8px; font-size: 12px; }
 .producer-inspection-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; justify-self: end; gap: 8px; }
 .inspection-document-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inspection-document-status { display: inline-flex; align-items: center; gap: 4px; border-radius: 5px; padding: 3px 7px; font-size: .8rem; font-weight: 700; line-height: 1.3; white-space: nowrap; }

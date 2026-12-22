@@ -1,4 +1,4 @@
-import { selectedInspectionGrade } from './inspectionGrade'
+import { selectedInspectionGrade } from './inspectionGrade.ts'
 import type { FlexconInspection, PaperBagInspection } from '../types'
 
 export function isGradeAllowedForBrand(brand: string, grade: string) {

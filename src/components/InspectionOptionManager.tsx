@@ -5,6 +5,7 @@ import type { InspectionOption, InspectionWeight } from '../types'
 import { DestinationManager } from './DestinationManager'
 import { ToggleSwitch } from './ToggleSwitch'
 import { TransportManager } from './TransportManager'
+import { StandardYieldMaster } from './AuthorizationAnnualYield'
 
 type Props = { workerId: string; scope?: 'all' | 'statement' }
 type OptionType = InspectionOption['option_type']
@@ -379,6 +380,7 @@ export function InspectionOptionManager({ workerId, scope = 'all' }: Props) {
           onChanged={changed}
           onError={failed}
         />
+        {scope === 'all' && <StandardYieldMaster workerId={workerId} />}
         {scope === 'all' && <InspectionWeightSection
           key={`${weights.branded_rice}-${weights.feed_rice}`}
           workerId={workerId}
