@@ -57,6 +57,8 @@ try {
         } else if (['rpc/flexcon_list_inspection_document_print_status', 'rpc/flexcon_inspection_document_print_status'].includes(resource)) {
           assert.equal(route.request().postDataJSON().p_printed_document, undefined)
           body = {}
+        } else if (resource === 'rpc/flexcon_list_authorization_annual_receipts') {
+          body = route.request().postDataJSON().p_reporting_year === 2026 ? Object.fromEntries(records.map(record => [record.id, { authorization_received: record.authorization_received, seed_purchase_slip: record.seed_purchase_slip, farming_plan: record.farming_plan }])) : {}
         } else if (resource === 'rpc/flexcon_list_standard_yields') {
           body = [{ fiscal_year: 8, tsugaru: 600, nanbu: 540, iwate: 500 }]
         } else if (resource === 'flexcon_inspection_options') {

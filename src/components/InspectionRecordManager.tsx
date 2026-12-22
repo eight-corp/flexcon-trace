@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, CircleAlert, CircleCheck, Ext
 import { supabase } from '../lib/supabase'
 import { loadAllRows } from '../lib/loadAllRows'
 import { useReportingPeriod } from '../lib/reportingPeriodContext'
-import { inspectionReportingDate, matchesReportingPeriod } from '../lib/reportingPeriod'
+import { inspectionReportingDate, matchesReportingPeriod, selectedReportingYear } from '../lib/reportingPeriod'
 import { formatDisplayDate, type CalendarMode } from '../lib/japaneseEra'
 import { useCalendarMode } from '../lib/calendarMode'
 import { matchesFilterText } from '../lib/tableFilters'
@@ -246,6 +246,7 @@ function brandTypeForPrefecture(prefecture: string | null): 'brand_aomori' | 'br
 }
 export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedAuthorizationId, selectedRegistrationId, selectedRecordTarget, summaryState, onSummaryStateChange, summaryScrollRef, onSelectedAuthorizationChange, onSelectedRegistrationChange, onSelectedRecordTargetChange, onBack }: Props) {
   const reportingPeriod = useReportingPeriod()
+  const reportingYear = selectedReportingYear(reportingPeriod)
   const highlightedRecordIds = useMemo(() => new Set(selectedRecordTarget ? [selectedRecordTarget.id, ...(selectedRecordTarget.highlightIds ?? [])] : []), [selectedRecordTarget])
   const { mode: calendarMode, formatDate: displayDate, formatCropYear: displayCropYear } = useCalendarMode()
   const [authorizations, setAuthorizations] = useState<AuthorizationRecord[]>([])
@@ -324,21 +325,22 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const [certificateBusy, setCertificateBusy] = useState(false)
   const [certificateError, setCertificateError] = useState('')
   const [generatedCertificate, setGeneratedCertificate] = useState<GeneratedCertificate | null>(null)
-  const [documentPrintStatus, setDocumentPrintStatus] = useState<{ authorizationId: string; counts?: InspectionPrintCounts } | null>(null)
+  const [documentPrintStatus, setDocumentPrintStatus] = useState<{ authorizationId: string; year: number; counts?: InspectionPrintCounts } | null>(null)
   useEffect(() => {
-    if (!readOnly || !selectedAuthorizationId) return
+    if (!readOnly || !selectedAuthorizationId || reportingYear === null) return
     let cancelled = false
     const loadPrintStatus = async () => {
       setDocumentPrintStatus(null)
       const { data, error } = await supabase.rpc('flexcon_inspection_document_print_status', {
         p_worker_id: workerId,
         p_authorization_id: selectedAuthorizationId,
+        p_reporting_year: reportingYear,
       })
-      if (!cancelled) setDocumentPrintStatus({ authorizationId: selectedAuthorizationId, counts: error ? undefined : data })
+      if (!cancelled) setDocumentPrintStatus({ authorizationId: selectedAuthorizationId, year: reportingYear, counts: error ? undefined : data })
     }
     void loadPrintStatus()
     return () => { cancelled = true }
-  }, [readOnly, selectedAuthorizationId, workerId, version])
+  }, [readOnly, selectedAuthorizationId, workerId, version, reportingYear])
   const detailDraftsRef = useRef<Record<string, InlineDetailDraft>>({})
   const detailDraftRevisions = useRef(new Map<string, number>())
   const detailSaveTimers = useRef(new Map<string, number>())
@@ -427,11 +429,11 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     ].some((value) => String(value ?? '').toLowerCase().includes(term))).slice(0, 20)
   }, [addGroupForm.producer_name, authorizations])
   const selectedFlexcons = flexcons
-    .filter((item) => item.authorization_id === selectedAuthorizationId)
+    .filter((item) => item.authorization_id === selectedAuthorizationId && matchesReportingPeriod(inspectionReportingDate(item), reportingPeriod))
     .sort((left, right) => left.flexcon_no - right.flexcon_no)
   const selectedStandardFlexcons = selectedFlexcons.filter((item) => flexconRecordKind(item, weights) === 'standard')
   const selectedBulkFlexcons = selectedFlexcons.filter((item) => flexconRecordKind(item, weights) === 'bulk')
-  const selectedPaperBags = paperBags.filter((item) => item.authorization_id === selectedAuthorizationId)
+  const selectedPaperBags = paperBags.filter((item) => item.authorization_id === selectedAuthorizationId && matchesReportingPeriod(inspectionReportingDate(item), reportingPeriod))
   const selectedRegistration = registrations.find((item) => item.id === selectedRegistrationId) ?? null
   const certificateAuthorization = certificateScope
     ? authorizations.find((item) => item.id === certificateScope.authorizationId)
@@ -801,6 +803,8 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         p_overwrite: batchMetadata.overwrite,
         p_target_inspection_date: batchMetadata.date_scope === 'all' || batchMetadata.date_scope === 'undated' ? null : batchMetadata.date_scope,
         p_only_undated: batchMetadata.date_scope === 'undated',
+        p_period_start: reportingPeriod.start || null,
+        p_period_end: reportingPeriod.end || null,
       })
       if (error) return setNotice({ type: 'error', text: error.message })
 
@@ -1196,7 +1200,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   }
 
   const documentPrintCount = (kind: InspectionDocument) => {
-    if (documentPrintStatus?.authorizationId !== selectedAuthorizationId) return null
+    if (documentPrintStatus?.authorizationId !== selectedAuthorizationId || documentPrintStatus.year !== reportingYear) return null
     return documentPrintStatus?.counts ? documentPrintStatus.counts[kind] ?? 0 : undefined
   }
 
@@ -1242,7 +1246,9 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     setNotice(null)
     setDetailAddition({ registrationId: selectedRegistration.id, kind, form: {
       ...emptyAddGroupForm(), authorization_id: selectedAuthorization.id, producer_name: selectedAuthorization.full_name,
-      fiscal_year: base ? String(base.fiscal_year) : String(currentFiscalYear()),
+      fiscal_year: base ? String(base.fiscal_year) : String(reportingYear === null ? currentFiscalYear() : reportingYear - 2018),
+      purchase_date: matchesReportingPeriod(today(), reportingPeriod) ? today() : '',
+      inspection_date: matchesReportingPeriod(today(), reportingPeriod) ? today() : '',
       settlement_no: '',
       inspection_location: base?.inspection_location ?? '', brand: base?.brand ?? '',
     } })
@@ -1250,8 +1256,8 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const toggleAddGroupForm = () => {
     setProducerPickerOpen(false)
     if (!addGroupFormOpen) {
-      const date = today()
-      setAddGroupForm(current => ({ ...current, purchase_date: date, inspection_date: date }))
+      const date = matchesReportingPeriod(today(), reportingPeriod) ? today() : ''
+      setAddGroupForm(current => ({ ...current, fiscal_year: String(reportingYear === null ? currentFiscalYear() : reportingYear - 2018), purchase_date: date, inspection_date: date }))
     }
     setAddGroupFormOpen(current => !current)
   }
@@ -1379,8 +1385,8 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   return <div className="producer-inspection-page">
     <div className="producer-inspection-heading">
       <button className="icon-button" type="button" title={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} aria-label={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} onClick={onBack}><ArrowLeft size={21} /></button>
-      <div><h1>{selectedAuthorization.full_name}</h1><p>委任状№ {selectedAuthorization.authorization_no}　{[selectedAuthorization.prefecture, selectedAuthorization.municipality].filter(Boolean).join(' ')}{!readOnly && selectedRegistration ? `　登録No. ${selectedRegistration.registration_no}` : ''}　全期間の明細</p></div>
-      {readOnly && <div className="producer-inspection-actions">
+      <div><h1>{selectedAuthorization.full_name}</h1><p>委任状№ {selectedAuthorization.authorization_no}　{[selectedAuthorization.prefecture, selectedAuthorization.municipality].filter(Boolean).join(' ')}{!readOnly && selectedRegistration ? `　登録No. ${selectedRegistration.registration_no}` : ''}　{reportingYear !== null ? displayCropYear(reportingYear).replace(/年産$/, '年度') : reportingPeriod.start || reportingPeriod.end ? '指定期間' : '全期間'}の明細</p></div>
+      {readOnly && reportingYear !== null && <div className="producer-inspection-actions">
         {(['inspection_ledger', 'grading_notice'] as const).map(kind => <div className="inspection-document-summary" key={kind}>
           {INSPECTION_DOCUMENT_NAMES[kind]} <InspectionPrintStatus count={documentPrintCount(kind)} prominent />
         </div>)}

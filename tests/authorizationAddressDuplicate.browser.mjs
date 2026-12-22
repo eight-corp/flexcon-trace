@@ -26,6 +26,9 @@ try {
       await db.exec(`insert into flexcon_authorizations(authorization_no,full_name,address,created_by_worker_id)
         values ('1','山田太郎','青森県十和田市1-2','tester');`)
       await db.exec(fs.readFileSync('supabase/migrations/202612140002_set_authorization_flag.sql', 'utf8'))
+      for (const migration of ['202611200001_inspection_document_print_status.sql', '202611200002_list_inspection_document_print_status.sql', '20261222063000_annual_authorization_documents.sql']) {
+        await db.exec(fs.readFileSync(`supabase/migrations/${migration}`, 'utf8'))
+      }
       await context.addInitScript(() => localStorage.setItem('business.session.v1', 'mock-session'))
       await context.route('**/*', route => route.abort())
       await context.route('https://authorization-address.test/**', route => {
@@ -43,14 +46,16 @@ try {
             body = { ok: true, workerId: 'tester', workerName: 'Tester', permissions: { rice_shipping: width === 1440 ? 'admin' : 'operator' } }
           } else if (resource === 'rpc/flexcon_list_inspection_document_print_status') {
             body = {}
+          } else if (resource === 'rpc/flexcon_list_authorization_annual_receipts') {
+            body = (await db.query('select flexcon_list_authorization_annual_receipts($1,$2) as result', ['tester', route.request().postDataJSON().p_reporting_year])).rows[0].result
           } else if (['rpc/flexcon_list_authorization_field_areas', 'rpc/flexcon_list_standard_yields', 'rpc/flexcon_list_authorization_planned_brands'].includes(resource)) {
             body = []
           } else if (resource === 'flexcon_authorizations') {
             body = (await db.query('select * from flexcon_authorizations')).rows
           } else if (resource === 'rpc/flexcon_set_authorization_flag') {
-            const { p_worker_id, p_authorization_id, p_field, p_checked } = route.request().postDataJSON()
+            const { p_worker_id, p_authorization_id, p_field, p_checked, p_reporting_year } = route.request().postDataJSON()
             await new Promise(resolve => setTimeout(resolve, 250))
-            await db.query('select flexcon_set_authorization_flag($1,$2,$3,$4)', [p_worker_id, p_authorization_id, p_field, p_checked])
+            await db.query('select flexcon_set_authorization_flag($1,$2,$3,$4,$5)', [p_worker_id, p_authorization_id, p_field, p_checked,p_reporting_year])
             body = null
           } else if (['rpc/flexcon_add_authorization', 'rpc/flexcon_update_authorization'].includes(resource)) {
             if (resource === 'rpc/flexcon_update_authorization' && failNextUpdate) {
@@ -74,6 +79,7 @@ try {
       })
       const page = await context.newPage()
       page.on('pageerror', error => errors.push(error.message))
+      await page.clock.setFixedTime('2026-12-22T12:00:00+09:00')
       await page.goto('https://authorization-address.test/')
       await page.getByRole('button', { name: '委任状一覧', exact: true }).click()
       const rows = page.locator('.authorization-data-row')
@@ -145,8 +151,9 @@ try {
       assert.equal(edited.address, '青森県十和田市7-8')
       assert.equal(edited.phone, '0123-45-6789')
       assert.equal(edited.notes, '編集ボタンから更新')
-      assert.equal(edited.seed_purchase_slip, true)
-      assert.equal(edited.authorization_received, true)
+      const editedReceipts = (await db.query('select * from flexcon_authorization_annual_receipts where authorization_id=$1 and reporting_year=2026', [edited.id])).rows[0]
+      assert.equal(editedReceipts.seed_purchase_slip, true)
+      assert.equal(editedReceipts.authorization_received, true)
       assert.equal((await db.query("select address from flexcon_authorizations where authorization_no='1'")).rows[0].address, '青森県十和田市1-2')
       await edit.click()
       await dialog.getByLabel('電話番号', { exact: true }).fill('0987-65-4321')
@@ -169,8 +176,18 @@ try {
         assert.equal(await page.getByRole('switch', { name: `1 ${label}`, exact: true }).getAttribute('aria-checked'), 'true')
       }
       await page.waitForFunction(() => !document.querySelector('button[aria-label="委任状№1の検査記録を開く"]').disabled)
-      const flags = (await db.query("select authorization_received, seed_purchase_slip, farming_plan from flexcon_authorizations where authorization_no='1'")).rows[0]
+      const flags = (await db.query("select r.authorization_received, r.seed_purchase_slip, r.farming_plan from flexcon_authorization_annual_receipts r join flexcon_authorizations a on a.id=r.authorization_id where a.authorization_no='1' and r.reporting_year=2026")).rows[0]
       assert.deepEqual(flags, { authorization_received: true, seed_purchase_slip: true, farming_plan: true })
+      const year = page.getByRole('combobox', { name: '表示年度' })
+      await year.selectOption('2025')
+      const receipt = page.getByRole('switch', { name: '1 委任状受領', exact: true })
+      await page.waitForFunction(() => !document.querySelector('[aria-label="1 委任状受領"]').disabled)
+      assert.equal(await receipt.getAttribute('aria-checked'), 'false')
+      await receipt.click()
+      await page.waitForFunction(() => !document.querySelector('button[aria-label="委任状№1の検査記録を開く"]').disabled)
+      assert.equal((await db.query('select count(*)::int n from flexcon_authorization_annual_receipts where reporting_year=2025 and authorization_received')).rows[0].n, 1)
+      await year.selectOption('2026')
+      assert.equal(await receipt.getAttribute('aria-checked'), 'true')
 
       // Import follows the same database rule and remains atomic on duplicates.
       const imported = [{ authorization_no: '4', full_name: '山田太郎', address: '青森県十和田市9-10' }]

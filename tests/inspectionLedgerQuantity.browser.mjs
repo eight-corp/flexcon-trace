@@ -25,6 +25,7 @@ const data = {
   flexcon_inspection_paper_bags: [{ ...base, id: 'p1', brand: 'まっしぐら', bag_count: 3 }],
   flexcon_inspection_weights: [{ weight_type: 'feed_rice', weight_kg: 1000 }, { weight_type: 'branded_rice', weight_kg: 1020 }],
 }
+data.flexcon_inspection_flexcons.push({ ...base, id: 'prior', fiscal_year: 7, purchase_date: '2025-10-01', inspection_date: '2025-10-02', brand: 'まっしぐら', quantity_kg: 1080, flexcon_no: 7, lot_number: '7' })
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const width of [1440, 390]) {
@@ -63,10 +64,12 @@ try {
         let body = []
         if (resource === 'rpc/business_session') body = { ok: true, workerId: 'tester', workerName: '確認用', permissions: { rice_shipping: 'operator' } }
         else if (resource === 'rpc/flexcon_get_undo_status') body = { operation_id: null }
-        else if (resource === 'rpc/flexcon_list_inspection_document_print_status') body = { a: printCounts, b: { grading_notice: 1 } }
+        else if (resource === 'rpc/flexcon_list_authorization_annual_receipts') body = {}
+        else if (resource === 'rpc/flexcon_list_inspection_document_print_status') body = route.request().postDataJSON().p_reporting_year === 2026 ? { a: printCounts, b: { grading_notice: 1 } } : {}
         else if (resource === 'rpc/flexcon_inspection_document_print_status') {
           const params = route.request().postDataJSON()
           assert.equal(params.p_authorization_id, 'a')
+          assert.equal(params.p_reporting_year, 2026)
           const kind = params.p_printed_document
           if (kind) printCounts[kind] = (printCounts[kind] ?? 0) + 1
           body = printCounts
@@ -128,6 +131,12 @@ try {
       await listStatus.nth(0).getByRole('button', { name: /格付結果通知票を印刷/ }).click()
       await printFromFooter(gradingDialog)
       await listStatus.nth(0).getByText('印刷済み（1回）', { exact: true }).waitFor()
+      const year = page.getByRole('combobox', { name: '表示年度' })
+      await year.selectOption('2025')
+      await listStatus.nth(0).getByText('未印刷', { exact: true }).waitFor()
+      await listStatus.nth(1).getByText('未印刷', { exact: true }).waitFor()
+      await year.selectOption('2026')
+      await listStatus.nth(1).getByText('印刷済み（1回）', { exact: true }).waitFor()
       await page.locator('.authorization-data-row').first().getByRole('button', { name: /の検査記録を開く$/ }).click()
       await page.locator('.producer-inspection-page').waitFor()
       assert.equal(await page.getByRole('button', { name: /検査請求者別検査台帳|格付結果通知票/ }).count(), 0)

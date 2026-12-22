@@ -10,6 +10,13 @@ export function currentReportingPeriod(date = new Date()): ReportingPeriod {
   return reportingYearPeriod(date.getFullYear() - (date.getMonth() < 8 ? 1 : 0))
 }
 
+export function selectedReportingYear(period: ReportingPeriod): number | null {
+  if (!period.start || !period.end) return null
+  const year = Number(period.start.slice(0, 4)) - (period.start.slice(5) < '09-01' ? 1 : 0)
+  const annual = reportingYearPeriod(year)
+  return period.end <= annual.end ? year : null
+}
+
 export function validReportingPeriod(value: unknown): value is ReportingPeriod {
   if (!value || typeof value !== 'object' || !('start' in value) || !('end' in value)) return false
   const validDate = (date: unknown) => typeof date === 'string' && (!date || (

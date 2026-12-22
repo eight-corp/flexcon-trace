@@ -4,8 +4,9 @@ import { ArrowDown, ArrowUp, ClipboardList, FileUp, Filter, FilterX, Plus, Print
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
 import { loadAllRows } from '../lib/loadAllRows'
-import { inspectionReportingDate, matchesReportingPeriod } from '../lib/reportingPeriod'
+import { inspectionReportingDate, matchesReportingPeriod, selectedReportingYear } from '../lib/reportingPeriod'
 import { useReportingPeriod } from '../lib/reportingPeriodContext'
+import { useCalendarMode } from '../lib/calendarMode'
 import { authorizationAddError, sameAuthorizationPerson } from '../lib/authorizationValidation'
 import { AUTHORIZATION_COLUMNS, AUTHORIZATION_NO_COLLATOR, authorizationColumnValue, selectAuthorizations, withAuthorizationAddRow, type AuthorizationColumn, type AuthorizationFilters, type AuthorizationSort } from '../lib/authorizationTable'
 import type { AuthorizationRecord } from '../types'
@@ -72,6 +73,8 @@ type FormState = {
 }
 
 type EditableFlagField = 'authorization_received' | 'seed_purchase_slip' | 'farming_plan'
+type AnnualReceipts = Pick<FormState, EditableFlagField>
+const EMPTY_RECEIPTS: AnnualReceipts = { authorization_received: false, seed_purchase_slip: false, farming_plan: false }
 type EditableTextField = Exclude<keyof FormState, EditableFlagField>
 const EMPTY_FORM: FormState = {
   authorization_no: '',
@@ -184,7 +187,13 @@ function AuthorizationColumnHeader({ column, sort, values, selectedValues, textV
 
 export function AuthorizationManager({ workerId, isAdmin, listState, onListStateChange, listScrollRef, onOpenInspections }: Props) {
   const reportingPeriod = useReportingPeriod()
-  const [items, setItems] = useState<AuthorizationRecord[]>([])
+  const reportingYear = selectedReportingYear(reportingPeriod)
+  const { formatCropYear } = useCalendarMode()
+  const yearLabel = reportingYear === null ? '年度を選択してください' : formatCropYear(reportingYear).replace(/年産$/, '年度')
+  const [baseItems, setItems] = useState<AuthorizationRecord[]>([])
+  const [annualReceipts, setAnnualReceipts] = useState<Record<number, Record<string, AnnualReceipts>>>({})
+  const receipts = reportingYear === null ? undefined : annualReceipts[reportingYear]
+  const items = useMemo(() => baseItems.map(item => ({ ...item, ...(receipts?.[item.id] ?? EMPTY_RECEIPTS) })), [baseItems, receipts])
   const [inspectionDates, setInspectionDates] = useState<InspectionAuthorizationDate[] | null>(null)
   const inspectionTargetAuthorizationIds = useMemo(() => inspectionDates === null ? null : new Set(
     inspectionDates.filter(row => matchesReportingPeriod(inspectionReportingDate(row), reportingPeriod)).map(row => row.authorization_id),
@@ -196,10 +205,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const hasColumnFilters = Object.keys(columnFilters).length > 0 || Object.values(columnTextFilters).some(Boolean)
   const [notice, setNotice] = useState<Notice>(null)
   const [version, setVersion] = useState(0)
-  const [printCounts, setPrintCounts] = useState<Record<string, InspectionPrintCounts> | null | undefined>(null)
-  const [printTarget, setPrintTarget] = useState<{ record: AuthorizationRecord; kind: InspectionDocument } | null>(null)
+  const [annualPrintCounts, setPrintCounts] = useState<Record<number, Record<string, InspectionPrintCounts> | undefined>>({})
+  const printCounts = reportingYear === null || !(reportingYear in annualPrintCounts) ? null : annualPrintCounts[reportingYear]
+  const [printTarget, setPrintTarget] = useState<{ record: AuthorizationRecord; kind: InspectionDocument; year: number } | null>(null)
   const [printReceipts, setPrintReceipts] = useState(false)
-  const listPrintColumns = printReceipts ? LIST_PRINT_COLUMNS_WITH_RECEIPTS : LIST_PRINT_COLUMNS
+  const listPrintColumns = printReceipts && reportingYear !== null ? LIST_PRINT_COLUMNS_WITH_RECEIPTS : LIST_PRINT_COLUMNS
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const editingRecord = items.find(item => item.id === editingRecordId)
@@ -209,6 +219,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const [pendingFlags, setPendingFlags] = useState(new Map<string, { checked: boolean }>())
   const flagSaveQueue = useRef(Promise.resolve())
   const busy = saving || pendingFlags.size > 0
+  const flagsDisabled = reportingYear === null || !receipts || saving
   const [importOpen, setImportOpen] = useState(false)
   const [importFileName, setImportFileName] = useState('')
   const [importRecords, setImportRecords] = useState<ImportRecord[]>([])
@@ -217,6 +228,10 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const tableWrapRef = useRef<HTMLDivElement>(null)
   const [recordsLoaded, setRecordsLoaded] = useState(false)
   const deletingRef = useRef(false)
+
+  useEffect(() => {
+    setRowForm(current => ({ ...current, ...EMPTY_RECEIPTS }))
+  }, [reportingYear])
 
   // Wait for the filtered rows before restoring, so an empty table cannot clamp the position.
   useLayoutEffect(() => {
@@ -291,11 +306,17 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
 
   useEffect(() => {
     let cancelled = false
-    void supabase.rpc('flexcon_list_inspection_document_print_status', { p_worker_id: workerId }).then(({ data, error }) => {
-      if (!cancelled) setPrintCounts(error ? undefined : data)
+    if (reportingYear === null) return
+    void supabase.rpc('flexcon_list_inspection_document_print_status', { p_worker_id: workerId, p_reporting_year: reportingYear }).then(({ data, error }) => {
+      if (!cancelled) setPrintCounts(current => ({ ...current, [reportingYear]: error ? undefined : data }))
+    })
+    void supabase.rpc('flexcon_list_authorization_annual_receipts', { p_worker_id: workerId, p_reporting_year: reportingYear }).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setNotice({ type: 'error', text: `受領状況を取得できません。${error.message}` })
+      else setAnnualReceipts(current => ({ ...current, [reportingYear]: data ?? {} }))
     })
     return () => { cancelled = true }
-  }, [version, workerId])
+  }, [version, workerId, reportingYear])
 
   const filterValues = useMemo(() => Object.fromEntries(AUTHORIZATION_COLUMNS.map(({ key }) => [
     key,
@@ -336,6 +357,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   }
 
   const beginAdd = () => {
+    if (reportingYear !== null && !receipts) return
     setEditingRecordId(null)
     setForm({ ...EMPTY_FORM, authorization_no: nextAuthorizationNo(items) })
     setNotice(null)
@@ -361,7 +383,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   }
 
   const beginEdit = (record: AuthorizationRecord) => {
-    if (busy) return
+    if (busy || (reportingYear !== null && !receipts)) return
     rememberListPosition()
     setNotice(null)
     setEditingRecordId(record.id)
@@ -393,11 +415,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     onOpenInspections(record.id)
   }
   const inlineFlagChecked = (record: AuthorizationRecord, field: EditableFlagField) =>
-    pendingFlags.get(`${record.id}:${field}`)?.checked ?? Boolean(record[field])
+    pendingFlags.get(`${reportingYear}:${record.id}:${field}`)?.checked ?? Boolean(record[field])
 
   const toggleInlineFlag = (record: AuthorizationRecord, field: EditableFlagField) => {
-    if (saving) return
-    const key = `${record.id}:${field}`
+    if (flagsDisabled || reportingYear === null) return
+    const key = `${reportingYear}:${record.id}:${field}`
     const change = { checked: !inlineFlagChecked(record, field) }
     setPendingFlags((current) => new Map(current).set(key, change))
     if (!pendingFlags.size) setNotice(null)
@@ -409,9 +431,10 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
           p_authorization_id: record.id,
           p_field: field,
           p_checked: change.checked,
+          p_reporting_year: reportingYear,
         })
         if (error) throw error
-        setItems((current) => current.map((item) => item.id === record.id ? { ...item, [field]: change.checked } : item))
+        setAnnualReceipts(current => ({ ...current, [reportingYear]: { ...current[reportingYear], [record.id]: { ...(current[reportingYear]?.[record.id] ?? EMPTY_RECEIPTS), [field]: change.checked } } }))
       } catch (error) {
         const label = AUTHORIZATION_COLUMNS.find((column) => column.key === field)?.label
         const reason = error && typeof error === 'object' && 'message' in error ? String(error.message) : '通信状態を確認してください。'
@@ -454,7 +477,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || (reportingYear !== null && !receipts)) return
     const fullName = form.full_name.trim()
     const validationError = authorizationAddError(form, items.filter((item) => item.id !== editingRecordId))
     if (validationError) {
@@ -470,6 +493,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       p_authorization_no: form.authorization_no.trim(),
       p_full_name: fullName,
       p_authorization_received: form.authorization_received,
+      p_reporting_year: reportingYear,
       p_seed_purchase_slip: form.seed_purchase_slip,
       p_farming_plan: form.farming_plan,
       p_address: form.address.trim() || null,
@@ -498,7 +522,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
 
   const saveRow = async (event: React.SyntheticEvent) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || (reportingYear !== null && !receipts)) return
 
     const fullName = rowForm.full_name.trim()
     const validationError = authorizationAddError(rowForm, items)
@@ -516,6 +540,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         p_authorization_no: rowForm.authorization_no.trim(),
         p_full_name: fullName,
         p_authorization_received: rowForm.authorization_received,
+        p_reporting_year: reportingYear,
         p_seed_purchase_slip: rowForm.seed_purchase_slip,
         p_farming_plan: rowForm.farming_plan,
         p_address: rowForm.address.trim() || null,
@@ -550,7 +575,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   )
 
   const chooseImportFile = () => {
-    if (!isAdmin) return
+    if (!isAdmin || reportingYear === null) return
     setNotice(null)
     fileInputRef.current?.click()
   }
@@ -627,12 +652,13 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   }
 
   const executeImport = async () => {
-    if (!isAdmin) return
+    if (!isAdmin || reportingYear === null) return
     setBusy(true)
     setImportError('')
     const { data, error } = await supabase.rpc('flexcon_import_authorizations', {
       p_worker_id: workerId,
       p_records: importRecords,
+      p_reporting_year: reportingYear,
     })
     if (error) {
       setImportError(error.message)
@@ -649,14 +675,14 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   }
   return (
     <div className="authorization-page">
-      <div className="page-heading"><p>登録済みの委任状情報を確認・更新します。</p></div>
+      <div className="page-heading"><p>{reportingYear === null ? '受領状況の確認・更新と検査書類の印刷は、上部で年度を選択してください。' : `${yearLabel}の受領状況・検査記録`}</p></div>
 
       <div className="authorization-actions-row">
         <div className="authorization-print-options">
-          <button className="secondary-button" type="button" disabled={filtered.length === 0 || (printReceipts && pendingFlags.size > 0)} onClick={() => window.print()}><Printer size={16} aria-hidden="true" />一覧をA4印刷</button>
+          <button className="secondary-button" type="button" disabled={filtered.length === 0 || (printReceipts && reportingYear !== null && (flagsDisabled || pendingFlags.size > 0))} onClick={() => window.print()}><Printer size={16} aria-hidden="true" />一覧をA4印刷</button>
           <div className="calendar-mode-control">
             <span>受領状況も印刷</span>
-            <ToggleSwitch checked={printReceipts} label="受領状況も印刷" onChange={() => setPrintReceipts((current) => !current)} />
+            <ToggleSwitch checked={printReceipts} label="受領状況も印刷" disabled={reportingYear === null || !receipts} onChange={() => setPrintReceipts((current) => !current)} />
           </div>
         </div>
         <button className={onlyWithInspection ? "primary-button" : "secondary-button"} type="button" aria-pressed={onlyWithInspection} disabled={!inspectionTargetAuthorizationIds && !onlyWithInspection} onClick={toggleInspectionFilter}><Filter size={16} />検査記録ありのみ</button>
@@ -671,7 +697,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
             if (file) void prepareImport(file)
           }}
         />}
-        {isAdmin && <button className="secondary-button" type="button" onClick={chooseImportFile} disabled={busy}><FileUp size={18} />Excel取込</button>}
+        {isAdmin && <button className="secondary-button" type="button" onClick={chooseImportFile} disabled={busy || reportingYear === null}><FileUp size={18} />Excel取込</button>}
         <button className="primary-button" type="button" onClick={beginAdd} disabled={busy}><Plus size={18} />追加</button>
       </div>
 
@@ -700,7 +726,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                     checked={inlineFlagChecked(record, 'authorization_received')}
                     label={`${record.authorization_no} 委任状受領`}
                     onChange={() => void toggleInlineFlag(record, 'authorization_received')}
-                    disabled={saving}
+                    disabled={flagsDisabled}
                   />
                 </td>
                 <td className="flag-cell">
@@ -708,7 +734,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                     checked={inlineFlagChecked(record, 'seed_purchase_slip')}
                     label={`${record.authorization_no} 種子購入伝票`}
                     onChange={() => void toggleInlineFlag(record, 'seed_purchase_slip')}
-                    disabled={saving}
+                    disabled={flagsDisabled}
                   />
                 </td>
                 <td className="flag-cell">
@@ -716,12 +742,12 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                     checked={inlineFlagChecked(record, 'farming_plan')}
                     label={`${record.authorization_no} 営農計画書`}
                     onChange={() => void toggleInlineFlag(record, 'farming_plan')}
-                    disabled={saving}
+                    disabled={flagsDisabled}
                   />
                 </td>
                 {PRINT_COLUMNS.map((kind) => <td key={kind} className="authorization-print-column authorization-print-action">
-                  {inspectionTargetAuthorizationIds?.has(record.id) && <button type="button" aria-label={`委任状№${record.authorization_no} ${INSPECTION_DOCUMENT_NAMES[kind]}を印刷`}
-                    onClick={(event) => { event.stopPropagation(); setPrintTarget({ record, kind }) }}>
+                  {reportingYear !== null && inspectionTargetAuthorizationIds?.has(record.id) && <button type="button" aria-label={`委任状№${record.authorization_no} ${INSPECTION_DOCUMENT_NAMES[kind]}を印刷`}
+                    onClick={(event) => { event.stopPropagation(); setPrintTarget({ record, kind, year: reportingYear }) }}>
                     <Printer size={14} aria-hidden="true" />
                     <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[kind] ?? 0 : printCounts} />
                   </button>}
@@ -760,6 +786,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               <td className="flag-cell">
                 <ToggleSwitch
                   checked={rowForm.authorization_received}
+                  disabled={flagsDisabled}
                   label="新規委任状 委任状受領"
                   onChange={() => setRowForm((current) => ({ ...current, authorization_received: !current.authorization_received }))}
                 />
@@ -767,6 +794,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               <td className="flag-cell">
                 <ToggleSwitch
                   checked={rowForm.seed_purchase_slip}
+                  disabled={flagsDisabled}
                   label="新規委任状 種子購入伝票"
                   onChange={() => setRowForm((current) => ({ ...current, seed_purchase_slip: !current.seed_purchase_slip }))}
                 />
@@ -774,6 +802,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
               <td className="flag-cell">
                 <ToggleSwitch
                   checked={rowForm.farming_plan}
+                  disabled={flagsDisabled}
                   label="新規委任状 営農計画書"
                   onChange={() => setRowForm((current) => ({ ...current, farming_plan: !current.farming_plan }))}
                 />
@@ -807,7 +836,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       {createPortal(<section className={`authorization-print-sheet${printReceipts ? ' with-receipts' : ''}`} aria-label="委任状一覧の印刷用紙">
         <style media="print">{'@page { margin: 10mm; }'}</style>
         <h1>委任状一覧</h1>
-        <p>{filtered.length.toLocaleString()}件</p>
+        <p>{yearLabel}　{filtered.length.toLocaleString()}件</p>
         <table>
           <colgroup>{listPrintColumns.map(({ key }) => <col key={key} className={key} />)}</colgroup>
           <thead><tr>{listPrintColumns.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
@@ -832,10 +861,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 <label>氏名<input value={form.full_name} onChange={(event) => setText('full_name', event.target.value)} required /></label>
               </div>
 
+              <strong>{reportingYear === null ? yearLabel : `${yearLabel}の受領状況`}</strong>
               <div className="authorization-flags">
-                <div className="switch-field"><span>委任状受領</span><ToggleSwitch checked={form.authorization_received} label="委任状受領" onChange={() => setForm((current) => ({ ...current, authorization_received: !current.authorization_received }))} /></div>
-                <div className="switch-field"><span>種子購入伝票</span><ToggleSwitch checked={form.seed_purchase_slip} label="種子購入伝票" onChange={() => setForm((current) => ({ ...current, seed_purchase_slip: !current.seed_purchase_slip }))} /></div>
-                <div className="switch-field"><span>営農計画書</span><ToggleSwitch checked={form.farming_plan} label="営農計画書" onChange={() => setForm((current) => ({ ...current, farming_plan: !current.farming_plan }))} /></div>
+                <div className="switch-field"><span>委任状受領</span><ToggleSwitch checked={form.authorization_received} disabled={flagsDisabled} label="委任状受領" onChange={() => setForm((current) => ({ ...current, authorization_received: !current.authorization_received }))} /></div>
+                <div className="switch-field"><span>種子購入伝票</span><ToggleSwitch checked={form.seed_purchase_slip} disabled={flagsDisabled} label="種子購入伝票" onChange={() => setForm((current) => ({ ...current, seed_purchase_slip: !current.seed_purchase_slip }))} /></div>
+                <div className="switch-field"><span>営農計画書</span><ToggleSwitch checked={form.farming_plan} disabled={flagsDisabled} label="営農計画書" onChange={() => setForm((current) => ({ ...current, farming_plan: !current.farming_plan }))} /></div>
               </div>
 
               <label>住所<input value={form.address} onChange={(event) => setText('address', event.target.value)} onBlur={applyAddressPartsToForm} /></label>
@@ -893,10 +923,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
       {printTarget && <InspectionDocumentDialog
         authorization={printTarget.record}
         kind={printTarget.kind}
+        reportingYear={printTarget.year}
         workerId={workerId}
         onClose={() => setPrintTarget(null)}
         onPrinted={(counts) => {
-          setPrintCounts((current) => ({ ...current, [printTarget.record.id]: counts }))
+          setPrintCounts((current) => ({ ...current, [printTarget.year]: { ...current[printTarget.year], [printTarget.record.id]: counts } }))
           setNotice({ type: 'success', text: `${INSPECTION_DOCUMENT_NAMES[printTarget.kind]}の印刷を記録しました。` })
         }}
       />}

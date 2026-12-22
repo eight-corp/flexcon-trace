@@ -3,6 +3,8 @@ import { Printer, X } from 'lucide-react'
 import { loadAllRows } from '../lib/loadAllRows'
 import { supabase } from '../lib/supabase'
 import { isInspectionResultComplete } from '../lib/inspectionResult'
+import { inspectionReportingDate, matchesReportingPeriod, reportingYearPeriod } from '../lib/reportingPeriod'
+import { useCalendarMode } from '../lib/calendarMode'
 import type { AuthorizationRecord, FlexconInspection, PaperBagInspection } from '../types'
 import { INSPECTION_DOCUMENT_NAMES, type InspectionDocument, type InspectionPrintCounts } from './InspectionPrintStatus'
 
@@ -10,6 +12,7 @@ type Props = {
   authorization: AuthorizationRecord
   kind: InspectionDocument
   workerId: string
+  reportingYear: number
   onClose: () => void
   onPrinted: (counts: InspectionPrintCounts) => void
 }
@@ -23,8 +26,9 @@ function errorText(error: unknown) {
   return typeof error === 'object' && error && 'message' in error ? String(error.message) : '時間をおいてもう一度お試しください。'
 }
 
-export function InspectionDocumentDialog({ authorization, kind, workerId, onClose, onPrinted }: Props) {
+export function InspectionDocumentDialog({ authorization, kind, workerId, reportingYear, onClose, onPrinted }: Props) {
   const title = INSPECTION_DOCUMENT_NAMES[kind]
+  const { formatCropYear } = useCalendarMode()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const previewRef = useRef<HTMLIFrameElement>(null)
   const [preview, setPreview] = useState<Preview>({ state: 'loading' })
@@ -51,8 +55,9 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
         ])
         if (request.signal.aborted) return
         if (flexcons.error || bags.error) throw flexcons.error || bags.error
-        const flexconRows = (flexcons.data ?? []) as FlexconInspection[]
-        const bagRows = (bags.data ?? []) as PaperBagInspection[]
+        const period = reportingYearPeriod(reportingYear)
+        const flexconRows = ((flexcons.data ?? []) as FlexconInspection[]).filter(row => matchesReportingPeriod(inspectionReportingDate(row), period))
+        const bagRows = ((bags.data ?? []) as PaperBagInspection[]).filter(row => matchesReportingPeriod(inspectionReportingDate(row), period))
         const completeFlexcons = flexconRows.filter(isInspectionResultComplete)
         const completeBags = bagRows.filter(isInspectionResultComplete)
         if (!completeFlexcons.length && !completeBags.length) {
@@ -71,7 +76,7 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
       request.abort()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [authorization, kind, title])
+  }, [authorization, kind, title, reportingYear])
 
   const markPrinted = async () => {
     if (preview.state !== 'ready' || !printStarted || recording) return
@@ -81,6 +86,7 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
       const { data, error } = await supabase.rpc('flexcon_inspection_document_print_status', {
         p_worker_id: workerId,
         p_authorization_id: authorization.id,
+        p_reporting_year: reportingYear,
         p_printed_document: kind,
       })
       if (error) throw error
@@ -117,7 +123,7 @@ export function InspectionDocumentDialog({ authorization, kind, workerId, onClos
     onCancel={(event) => { if (recording) event.preventDefault() }}
   >
     <div className="modal-header">
-      <div><h2 id="inspection-print-title">{title}</h2><p>委任状№ {authorization.authorization_no}　{authorization.full_name}</p></div>
+      <div><h2 id="inspection-print-title">{title}</h2><p>{formatCropYear(reportingYear).replace(/年産$/, '年度')}　委任状№ {authorization.authorization_no}　{authorization.full_name}</p></div>
       <button className="icon-button" type="button" aria-label="閉じる" disabled={recording} onClick={() => dialogRef.current?.close()}><X size={20} /></button>
     </div>
     {preview.state === 'loading' && <p role="status">PDFを作成しています…</p>}

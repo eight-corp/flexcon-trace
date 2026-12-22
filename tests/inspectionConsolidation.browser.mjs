@@ -24,6 +24,7 @@ async function createDatabase() {
   await db.exec(fs.readFileSync('supabase/migrations/202609290002_fill_missing_inspection_metadata.sql', 'utf8'))
   await db.exec(fs.readFileSync('supabase/migrations/202609290003_inspection_metadata_range_override.sql', 'utf8'))
   await db.exec(fs.readFileSync('supabase/migrations/202610150002_inspection_metadata_date_scope.sql', 'utf8'))
+  await db.exec(fs.readFileSync('supabase/migrations/20261222063100_inspection_batch_reporting_period.sql', 'utf8'))
   await db.exec('alter table flexcon_inspection_flexcons add column certificate_print_count integer not null default 0')
   await db.exec("insert into flexcon_inspection_options(option_type,name) values ('brand_aomori','Rice'),('grade','1等'),('grade','2等'),('inspector','Tester'),('inspector','Other')")
   return db
@@ -384,7 +385,7 @@ try {
       await table.getByRole('cell', { name: '令和8年10月3日', exact: true }).waitFor()
       assert.equal(await table.locator('tbody tr').count(), 5)
       assert.match((await table.locator('tbody tr').allTextContents()).join(' '), new RegExp(`UI-${width}`))
-      assert.equal(await table.locator('tbody tr').first().locator('td').first().innerText(), '完了')
+      assert.equal(await table.locator('tbody tr').first().locator('td').first().innerText(), '未完了')
       const dates = await table.locator('tbody tr td:nth-child(5)').allTextContents()
       assert.equal(new Set(dates).size, 4)
       const octoberRow = table.locator('tbody tr').filter({ has: page.getByRole('cell', { name: '令和8年10月3日', exact: true }) })

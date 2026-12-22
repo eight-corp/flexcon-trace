@@ -50,9 +50,10 @@ try {
         let body = []
         if (table === 'rpc/business_session') body = { ok: true, workerId: 'tester', workerName: 'Tester', permissions: { rice_shipping: 'admin', purchase_statements: 'admin' } }
         else if (table === 'rpc/flexcon_get_undo_status') body = { operation_id: null }
-        else if (['rpc/flexcon_list_purchase_statements', 'rpc/flexcon_list_purchase_statement_master', 'rpc/flexcon_list_purchase_inventory_master'].includes(table)) body = []
+        else if (table === 'rpc/flexcon_inspection_document_print_status' && !route.request().postDataJSON().p_printed_document) body = {}
+        else if (['rpc/flexcon_list_purchase_statements', 'rpc/flexcon_list_purchase_statement_master', 'rpc/flexcon_list_purchase_inventory_master', 'rpc/flexcon_list_purchase_statement_jobs'].includes(table)) body = []
         else {
-          assert.equal(route.request().method(), 'GET', 'No business mutations allowed')
+          assert.equal(route.request().method(), 'GET', `No business mutations allowed: ${table}`)
           const offset = Number(url.searchParams.get('offset') ?? 0), limit = Math.min(1000, Number(url.searchParams.get('limit') ?? 1000))
           requests.push({ table, offset })
           body = (data[table] ?? []).slice(offset, offset + limit)
@@ -75,16 +76,16 @@ try {
       assert.equal(await summary.locator('tbody tr').filter({ hasText: '未設定' }).count(), 0)
       const undated = summary.locator('tbody tr').filter({ has: page.locator('td:nth-child(5):empty') })
       assert.equal(await undated.count(), 1)
-      assert.equal(await undated.getByRole('button').isDisabled(), true, 'A period-hidden sibling must never be deleted from a partial group')
+      assert.equal(await undated.getByRole('button', { name: /の行を削除$/ }).isDisabled(), true, 'A period-hidden sibling must never be deleted from a partial group')
       await page.getByRole('tab', { name: '集計', exact: true }).click()
       const totals = page.locator('.inspection-summary-aggregate > .section-title .inspection-progress-totals')
       assert.match(await totals.innerText(), /2,040kg[\s\S]*1,020kg/)
       await page.getByRole('tab', { name: '一覧', exact: true }).click()
       await undated.click()
       await page.locator('.producer-inspection-page').waitFor()
-      assert.equal(await page.locator('.inspection-detail-table tbody tr[id]').count(), 6)
+      assert.equal(await page.locator('.inspection-detail-table tbody tr[id]').count(), 3)
       assert.deepEqual(await page.locator('.inspection-target-row').evaluateAll(rows => rows.map(row => row.id)), ['inspection-record-f3'], 'Hidden sibling dates must not be highlighted')
-      assert.match(await page.locator('.producer-inspection-heading').innerText(), /全期間の明細/)
+      assert.match(await page.locator('.producer-inspection-heading').innerText(), /令和8年度の明細/)
 
       await page.getByRole('switch', { name: '入出庫・在庫メニューを表示' }).click()
       await nav.getByRole('button', { name: '在庫', exact: true }).click()
