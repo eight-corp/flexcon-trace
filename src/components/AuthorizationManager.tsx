@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, BarChart3, ClipboardList, FileUp, Filter, FilterX, Plus, Printer, Save, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ClipboardList, FileUp, Filter, FilterX, Plus, Printer, Save, Trash2, X } from 'lucide-react'
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
 import { authorizationAddError, sameAuthorizationPerson } from '../lib/authorizationValidation'
@@ -10,7 +10,7 @@ import { ToggleSwitch } from './ToggleSwitch'
 import { TableColumnFilter } from './TableColumnFilter'
 import { INSPECTION_DOCUMENT_NAMES, InspectionPrintStatus, type InspectionDocument, type InspectionPrintCounts } from './InspectionPrintStatus'
 import { InspectionDocumentDialog } from './InspectionDocumentDialog'
-import { AuthorizationAnnualYieldDialog } from './AuthorizationAnnualYield'
+import { AuthorizationAnnualYieldPanel } from './AuthorizationAnnualYield'
 
 const PRINT_COLUMNS: InspectionDocument[] = ['grading_notice', 'inspection_ledger']
 const LIST_PRINT_COLUMNS = AUTHORIZATION_COLUMNS.filter(({ key }) => (
@@ -200,11 +200,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
   const [version, setVersion] = useState(0)
   const [printCounts, setPrintCounts] = useState<Record<string, InspectionPrintCounts> | null | undefined>(null)
   const [printTarget, setPrintTarget] = useState<{ record: AuthorizationRecord; kind: InspectionDocument } | null>(null)
-  const [historyTarget, setHistoryTarget] = useState<AuthorizationRecord | null>(null)
   const [printReceipts, setPrintReceipts] = useState(false)
   const listPrintColumns = printReceipts ? LIST_PRINT_COLUMNS_WITH_RECEIPTS : LIST_PRINT_COLUMNS
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
+  const editingRecord = items.find(item => item.id === editingRecordId)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [rowForm, setRowForm] = useState<FormState>(EMPTY_FORM)
   const [saving, setBusy] = useState(false)
@@ -689,7 +689,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 const heading = <AuthorizationColumnHeader key={column.key} column={column} sort={sort} values={filterValues[column.key]} selectedValues={columnFilters[column.key]} textValue={columnTextFilters[column.key] ?? ''} onSort={changeSort} onFilterChange={changeColumnFilter} onTextChange={changeColumnTextFilter} />
                 return column.key === 'farming_plan' ? [heading, ...PRINT_COLUMNS.map((kind) => (
                   <th key={kind} scope="col" className="authorization-print-column">{INSPECTION_DOCUMENT_NAMES[kind]}</th>
-                )), <th key="inspection-history" scope="col" className="authorization-history-column">検査実績</th>] : [heading]
+                ))] : [heading]
               })}
               <th className="authorization-register-header">操作</th>
             </tr>
@@ -731,11 +731,6 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                     <InspectionPrintStatus count={printCounts ? printCounts[record.id]?.[kind] ?? 0 : printCounts} />
                   </button>}
                 </td>)}
-                <td className="authorization-history-column authorization-print-action">
-                  <button type="button" aria-label={`委任状№${record.authorization_no}の検査実績`} disabled={busy} onClick={(event) => { event.stopPropagation(); setHistoryTarget(record) }}>
-                    <BarChart3 size={16} aria-hidden="true" />実績
-                  </button>
-                </td>
                 <td>{record.address ?? ''}</td>
                 <td>{record.prefecture ?? ''}</td>
                 <td>{record.municipality ?? ''}</td>
@@ -789,7 +784,6 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 />
               </td>
               {PRINT_COLUMNS.map((kind) => <td key={kind} />)}
-              <td />
               <td>{rowInput('address')}</td>
               <td>{rowInput('prefecture')}</td>
               <td>{rowInput('municipality')}</td>
@@ -830,7 +824,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
 
       {modalOpen && (
         <div className="modal-backdrop authorization-edit-backdrop" role="presentation">
-          <section className="registration-modal authorization-modal" role="dialog" aria-modal="true" aria-labelledby="authorization-modal-title">
+          <section className={`registration-modal authorization-modal${editingRecordId ? ' authorization-modal-with-history' : ''}`} role="dialog" aria-modal="true" aria-labelledby="authorization-modal-title">
             <div className="modal-header">
               <div><h2 id="authorization-modal-title">{editingRecordId ? '委任状情報を編集' : '委任状情報を追加'}</h2></div>
               <button className="icon-button" type="button" title="閉じる" aria-label="入力画面を閉じる" onClick={() => setModalOpen(false)} disabled={busy}><X size={21} /></button>
@@ -864,6 +858,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 <button className="primary-button" type="submit" disabled={busy}><Save size={18} />{busy ? '保存中...' : '保存'}</button>
               </div>
             </form>
+            {editingRecord && <AuthorizationAnnualYieldPanel key={editingRecord.id} authorization={editingRecord} workerId={workerId} />}
           </section>
         </div>
       )}
@@ -900,7 +895,6 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
         </div>
       )}
 
-      {historyTarget && <AuthorizationAnnualYieldDialog key={historyTarget.id} authorization={historyTarget} workerId={workerId} onClose={() => setHistoryTarget(null)} />}
       {printTarget && <InspectionDocumentDialog
         authorization={printTarget.record}
         kind={printTarget.kind}

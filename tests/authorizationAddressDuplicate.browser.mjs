@@ -43,6 +43,8 @@ try {
             body = { ok: true, workerId: 'tester', workerName: 'Tester', permissions: { rice_shipping: width === 1440 ? 'admin' : 'operator' } }
           } else if (resource === 'rpc/flexcon_list_inspection_document_print_status') {
             body = {}
+          } else if (['rpc/flexcon_list_authorization_field_areas', 'rpc/flexcon_list_standard_yields'].includes(resource)) {
+            body = []
           } else if (resource === 'flexcon_authorizations') {
             body = (await db.query('select * from flexcon_authorizations')).rows
           } else if (resource === 'rpc/flexcon_set_authorization_flag') {

@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { loadAllRows } from '../lib/loadAllRows'
 import { useCalendarMode } from '../lib/calendarMode'
@@ -67,13 +66,11 @@ export function StandardYieldMaster({ workerId }: { workerId: string }) {
   </details>
 }
 
-export function AuthorizationAnnualYieldDialog({ authorization, workerId, onClose }: { authorization: AuthorizationRecord; workerId: string; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
+export function AuthorizationAnnualYieldPanel({ authorization, workerId }: { authorization: AuthorizationRecord; workerId: string }) {
   const [records, setRecords] = useState<{ flexcons: FlexconInspection[]; bags: PaperBagInspection[] } | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    dialogRef.current?.showModal()
     const request = new AbortController()
     void (async () => {
       try {
@@ -91,13 +88,7 @@ export function AuthorizationAnnualYieldDialog({ authorization, workerId, onClos
     return () => request.abort()
   }, [authorization.id])
 
-  return <dialog className="registration-modal authorization-history-dialog" ref={dialogRef} aria-label="検査実績" onClose={onClose}>
-    <div className="modal-header">
-      <div><h2>{authorization.full_name}　検査実績</h2><p>委任状№ {authorization.authorization_no}</p></div>
-      <button type="button" className="icon-button" aria-label="閉じる" onClick={() => dialogRef.current?.close()}><X size={20} /></button>
-    </div>
-    {error ? <p className="inline-error" role="alert">{error}</p> : records ? <AuthorizationAnnualYield authorization={authorization} workerId={workerId} flexcons={records.flexcons} bags={records.bags} /> : <p role="status">検査実績を読み込み中...</p>}
-  </dialog>
+  return error ? <p className="inline-error" role="alert">{error}</p> : records ? <AuthorizationAnnualYield authorization={authorization} workerId={workerId} flexcons={records.flexcons} bags={records.bags} /> : <p role="status">検査実績を読み込み中...</p>
 }
 
 function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: { authorization: AuthorizationRecord; workerId: string; flexcons: FlexconInspection[]; bags: PaperBagInspection[] }) {
@@ -148,7 +139,7 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
       <label>産年<JapaneseFiscalYearInput value={editor.year} onChange={edit} disabled={busy} required /></label>
       <label>地域<select value={editor.region} onChange={event => setEditor({ ...editor, region: event.target.value as YieldRegion | '' })} disabled={busy} required><option value="">選択してください</option>{YIELD_REGIONS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}</select></label>
       <label>圃場面積（a）<input type="number" min="0" step="0.01" value={editor.area} onChange={event => setEditor({ ...editor, area: event.target.value })} disabled={busy} required /></label>
-      <button className="primary-button" type="submit" disabled={busy}>保存</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setEditor(null)}>取消</button>
+      <button className="primary-button" type="submit" disabled={busy}>圃場面積を保存</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setEditor(null)}>面積設定を取消</button>
     </form>}
     <div className="annual-yield-table-wrap"><table className="annual-yield-table">
       <thead><tr><th>産年</th><th>銘柄</th>{HISTORY_GRADES.map(grade => <th key={grade}>{grade}</th>)}<th>合計（俵）</th><th>地域</th><th>圃場面積（a）</th><th>標準単収（kg/10a）</th><th>収穫見込み（俵）</th></tr></thead>
