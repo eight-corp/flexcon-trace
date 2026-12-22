@@ -626,6 +626,24 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     && matchesReportingPeriod(inspectionReportingDate(item), reportingPeriod)
     && matchesInspectionPeriod(item, inspectionPeriod)
   )), [paperBags, dateFilteredRecords, inspectionPeriod, reportingPeriod])
+  const aggregateMasterOrder = useMemo(() => {
+    const origins = new Map<string, number>()
+    const brands = new Map<string, number>()
+    inspectionOptions.forEach((option, index) => {
+      if (option.option_type === 'origin') {
+        origins.set(formatPrefectureName(option.name), index)
+      } else if (['brand', 'brand_aomori', 'brand_iwate'].includes(option.option_type)) {
+        const type = option.option_type === 'brand' ? 'brand_aomori' : option.option_type
+        const key = JSON.stringify([type, option.name.trim()])
+        if (!brands.has(key)) brands.set(key, index)
+      }
+    })
+    return { origins, brands }
+  }, [inspectionOptions])
+  const compareAggregateOrigins = (left: string, right: string) => (
+    (aggregateMasterOrder.origins.get(left) ?? Number.MAX_SAFE_INTEGER) - (aggregateMasterOrder.origins.get(right) ?? Number.MAX_SAFE_INTEGER)
+    || left.localeCompare(right, 'ja', { numeric: true })
+  )
   const inspectionProgressRows = useMemo(() => {
     const authorizationById = new Map(authorizations.map((authorization) => [authorization.id, authorization]))
     const grouped = new Map<string, InspectionProgressRow>()
@@ -654,12 +672,14 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     }
     periodFlexcons.forEach((item) => addRecord(item, item.quantity_kg, 'flexcon'))
     periodPaperBags.forEach((item) => addRecord(item, item.bag_count * 30, 'paper'))
+    const brandRank = (row: InspectionProgressRow) => aggregateMasterOrder.brands.get(JSON.stringify([brandTypeForPrefecture(row.origin), row.brand])) ?? Number.MAX_SAFE_INTEGER
     return [...grouped.values()].sort((left, right) => (
       right.fiscalYear - left.fiscalYear
       || left.origin.localeCompare(right.origin, 'ja', { numeric: true })
+      || brandRank(left) - brandRank(right)
       || left.brand.localeCompare(right.brand, 'ja', { numeric: true })
     ))
-  }, [authorizations, periodFlexcons, periodPaperBags])
+  }, [authorizations, periodFlexcons, periodPaperBags, aggregateMasterOrder])
   const inspectionAggregateGrades = useMemo(() => {
     const masterGrades = inspectionOptions
       .filter((item) => item.active && item.option_type === 'grade')
@@ -1375,7 +1395,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
           <div className="inspection-progress-totals"><span>検査済み <strong>{inspectionProgressTotals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{inspectionProgressTotals.uninspected.toLocaleString()}kg</strong></span></div>
         </div>
         {invalidInspectionPeriod && <div className="inline-error" role="alert">{monthPeriod ? '開始月は終了月以前にしてください。' : '開始日は終了日以前にしてください。'}</div>}
-        {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort((a, b) => a.localeCompare(b, 'ja')) : ['産地未登録']).map(renderInspectionAggregate)}
+        {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort(compareAggregateOrigins) : ['産地未登録']).map(renderInspectionAggregate)}
       </section>}
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
         <thead><tr>{SUMMARY_COLUMNS.map((column) => <InspectionSummaryColumnHeader key={column.key} column={column} sort={summarySort} values={summaryFilterValues[column.key]} selectedValues={summaryColumnFilters[column.key]} textValue={summaryTextFilters[column.key] ?? ''} onSort={changeSummarySort} onFilterChange={changeSummaryColumnFilter} onTextChange={changeSummaryTextFilter} />)}{!readOnly && <th className="inspection-summary-actions-heading">操作</th>}</tr></thead>

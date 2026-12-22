@@ -25,6 +25,8 @@ const records = {
   ],
   flexcon_inspection_options: [
     ...['1等', '2等', '合格'].map(name => ({ id: name, option_type: 'grade', name, active: true })),
+    { id: 'origin-iwate', option_type: 'origin', name: '岩手県', active: true, sort_order: 1 },
+    { id: 'origin-aomori', option_type: 'origin', name: '青森県', active: true, sort_order: 2 },
     { id: 'brand-a', option_type: 'brand_aomori', name: '飼料用玄米', active: true },
     { id: 'brand-b', option_type: 'brand_aomori', name: 'まっしぐら', active: true },
     { id: 'brand-c', option_type: 'brand_iwate', name: 'ひとめぼれ', active: true },
@@ -82,6 +84,8 @@ try {
         return JSON.stringify(actual) === JSON.stringify(values)
       }, expected)
       await waitTotals([3880, 200])
+      assert.deepEqual(await page.locator('.inspection-aggregate-prefecture h3').allTextContents(), ['岩手県', '青森県'])
+      assert.deepEqual(await flexcon.locator('tbody tr[data-kind="flexcon"] td:nth-child(3)').allTextContents(), ['飼料用玄米', 'まっしぐら'])
       const unit = page.getByRole('combobox', { name: '期間の指定単位' })
       await unit.selectOption('month')
       const startMonth = page.getByRole('combobox', { name: '期間の開始月' })
