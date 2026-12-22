@@ -21,7 +21,7 @@ import { groupInspectionSummaryRecords, inspectionSummaryKindLabel, type Inspect
 import { inspectionAggregateDisplayValue, matchesInspectionAggregateFilters, type InspectionAggregateColumn, type InspectionAggregateFilters, type InspectionAggregateRow as InspectionProgressRow } from '../lib/inspectionAggregateFilters'
 import { certificateDefaultRange } from '../lib/certificateDefaultRange'
 import { certificateQuantityConfirmation } from '../lib/certificateQuantityConfirmation'
-import { matchesInspectionPeriod, type InspectionPeriod } from '../lib/inspectionPeriod'
+import { changeInspectionPeriodUnit, inspectionMonthOptions, matchesInspectionPeriod, type InspectionPeriod } from '../lib/inspectionPeriod'
 import type { AuthorizationRecord, FlexconInspection, InspectionOption, InspectionRegistration, InspectionWeight, PaperBagInspection } from '../types'
 
 type Props = {
@@ -277,6 +277,15 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   }))
   const clearAggregateFilters = () => onSummaryStateChange(current => ({ ...current, aggregateFilters: { columnFilters: {}, textFilters: {} } }))
   const inspectionPeriod = summaryState.period
+  const monthPeriod = inspectionPeriod.unit === 'month'
+  const monthOptions = useMemo(() => {
+    const dates = [...flexcons, ...paperBags].map(item => inspectionPeriod.basis === 'inspection' ? item.inspection_date : item.purchase_date).filter((date): date is string => Boolean(date)).sort()
+    const start = reportingPeriod.start || dates[0] || today()
+    const end = reportingPeriod.end || dates[dates.length - 1] || today()
+    const months = inspectionMonthOptions(start, end)
+    if (monthPeriod) months.push(...[inspectionPeriod.start, inspectionPeriod.end].filter(Boolean))
+    return [...new Set(months)].sort()
+  }, [flexcons, paperBags, reportingPeriod, inspectionPeriod, monthPeriod])
   const invalidInspectionPeriod = Boolean(inspectionPeriod.start && inspectionPeriod.end && inspectionPeriod.start > inspectionPeriod.end)
   const changeInspectionPeriod = (values: Partial<InspectionPeriod>) => onSummaryStateChange((current) => ({ ...current, period: { ...current.period, ...values } }))
   const setSummaryView = (view: InspectionSummaryState['view']) => onSummaryStateChange((current) => ({ ...current, view }))
@@ -1353,13 +1362,19 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
           <div><h2>検査数量</h2><span>産年・産地・銘柄別</span></div>
           <div className="inspection-progress-period">
             <label>基準<select aria-label="期間の基準日" value={inspectionPeriod.basis} onChange={(event) => changeInspectionPeriod({ basis: event.target.value as InspectionPeriod['basis'] })}><option value="inspection">検査日</option><option value="purchase">仕入日</option></select></label>
-            <label>開始<JapaneseDateInput value={inspectionPeriod.start} aria-label="期間の開始日" onChange={(start) => changeInspectionPeriod({ start })} /></label>
-            <label>終了<JapaneseDateInput value={inspectionPeriod.end} aria-label="期間の終了日" onChange={(end) => changeInspectionPeriod({ end })} /></label>
+            <label>単位<select aria-label="期間の指定単位" value={monthPeriod ? 'month' : 'day'} onChange={(event) => onSummaryStateChange(current => ({ ...current, period: changeInspectionPeriodUnit(current.period, event.target.value as 'day' | 'month') }))}><option value="day">日単位</option><option value="month">月単位</option></select></label>
+            {monthPeriod ? <>
+              <label>開始月<select className="inspection-month-select" aria-label="期間の開始月" value={inspectionPeriod.start} onChange={event => changeInspectionPeriod({ start: event.target.value })}><option value="">指定なし</option>{monthOptions.map(month => <option key={month} value={month}>{formatDisplayDate(`${month}-01`, calendarMode).replace(/1日$/, '')}</option>)}</select></label>
+              <label>終了月<select className="inspection-month-select" aria-label="期間の終了月" value={inspectionPeriod.end} onChange={event => changeInspectionPeriod({ end: event.target.value })}><option value="">指定なし</option>{monthOptions.map(month => <option key={month} value={month}>{formatDisplayDate(`${month}-01`, calendarMode).replace(/1日$/, '')}</option>)}</select></label>
+            </> : <>
+              <label>開始<JapaneseDateInput value={inspectionPeriod.start} aria-label="期間の開始日" onChange={(start) => changeInspectionPeriod({ start })} /></label>
+              <label>終了<JapaneseDateInput value={inspectionPeriod.end} aria-label="期間の終了日" onChange={(end) => changeInspectionPeriod({ end })} /></label>
+            </>}
             <button className="icon-button" type="button" title="期間をクリア" aria-label="期間をクリア" disabled={!inspectionPeriod.start && !inspectionPeriod.end} onClick={() => changeInspectionPeriod({ start: '', end: '' })}><X size={17} /></button>
           </div>
           <div className="inspection-progress-totals"><span>検査済み <strong>{inspectionProgressTotals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{inspectionProgressTotals.uninspected.toLocaleString()}kg</strong></span></div>
         </div>
-        {invalidInspectionPeriod && <div className="inline-error" role="alert">開始日は終了日以前にしてください。</div>}
+        {invalidInspectionPeriod && <div className="inline-error" role="alert">{monthPeriod ? '開始月は終了月以前にしてください。' : '開始日は終了日以前にしてください。'}</div>}
         {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort((a, b) => a.localeCompare(b, 'ja')) : ['産地未登録']).map(renderInspectionAggregate)}
       </section>}
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
