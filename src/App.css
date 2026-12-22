@@ -1174,8 +1174,10 @@
 .inspection-progress-totals strong { margin-left: 4px; font-size: 16px; }
 .inspection-progress-totals span:first-child strong, .inspection-progress-inspected { color: var(--green-dark); }
 .inspection-progress-totals span:last-child strong, .inspection-progress-uninspected { color: #a44134; }
-.inspection-aggregate-kind { min-width: 0; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-.inspection-aggregate-kind h3 { margin: 0; font-size: 15px; }
+.inspection-aggregate-prefecture { min-width: 0; margin-top: 16px; }
+.inspection-aggregate-prefecture h3 { margin: 0; font-size: 15px; }
+.inspection-progress-table .inspection-aggregate-pair-end { background: #f7f9f7; }
+.inspection-progress-table .inspection-aggregate-pair-start:not(:first-child) td { border-top: 1px solid #98a69a; }
 .inspection-progress-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .inspection-progress-table { width: max-content; min-width: 0; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .inspection-progress-table th, .inspection-progress-table td { height: 34px; padding: 4px 8px; border-right: 1px solid #e5e8e5; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
@@ -1189,29 +1191,6 @@
 .inspection-progress-grade { color: #405148; }
 .inspection-progress-table th:last-child, .inspection-progress-table td:last-child { border-right: 0; }
 .inspection-progress-table tbody tr:last-child td { border-bottom: 0; }
-.inspection-record-detail-lists { display: grid; grid-template-columns: 1fr; align-items: start; gap: 8px; margin-top: 10px; }
-.inspection-record-detail-list { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow: hidden; }
-.inspection-record-detail-list summary { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 11px; cursor: pointer; list-style: none; color: #344138; font-size: 13px; font-weight: 700; }
-.inspection-record-detail-list summary::-webkit-details-marker { display: none; }
-.inspection-record-detail-list summary > span:last-child { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.inspection-record-detail-list summary svg { transition: transform .18s ease; }
-.inspection-record-detail-list[open] summary svg { transform: rotate(180deg); }
-.inspection-record-detail-list.inspected summary { background: #edf6ef; }
-.inspection-record-detail-list.uninspected summary { background: #fff3e8; }
-.inspection-record-detail-table-wrap { overflow-x: auto; border-top: 1px solid var(--line); }
-.inspection-record-detail-table { width: max-content; min-width: 0; border-collapse: separate; border-spacing: 0; font-size: 12px; }
-.inspection-record-detail-table th, .inspection-record-detail-table td { height: 32px; padding: 4px 7px; border-right: 1px solid #e5e8e5; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-.inspection-record-detail-table thead { position: sticky; top: 0; z-index: 3; }
-.inspection-record-detail-table th { background: #eef2ee; box-shadow: 0 2px 0 #c8cec9; color: #3d4840; }
-.inspection-record-detail-table tbody tr { cursor: pointer; }
-.inspection-record-detail-table tbody tr:hover, .inspection-record-detail-table tbody tr:focus { background: var(--green-soft); outline: none; }
-.inspection-record-detail-table th:last-child, .inspection-record-detail-table td:last-child { border-right: 0; }
-.inspection-record-detail-table tbody tr:last-child td { border-bottom: 0; }
-.inspection-record-detail-table th:nth-child(1), .inspection-record-detail-table td:nth-child(1),
-.inspection-record-detail-table th:nth-child(5), .inspection-record-detail-table td:nth-child(5),
-.inspection-record-detail-table th:nth-child(6), .inspection-record-detail-table td:nth-child(6),
-.inspection-record-detail-table th:nth-child(7), .inspection-record-detail-table td:nth-child(7),
-.inspection-record-detail-table th:nth-child(12), .inspection-record-detail-table td:nth-child(12) { text-align: right; font-variant-numeric: tabular-nums; }
 .producer-inspection-page { height: 100%; min-height: 0; overflow-y: auto; padding-right: 2px; }
 .producer-inspection-heading { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 12px; }
 .producer-inspection-page > .producer-inspection-heading { position: sticky; top: 0; z-index: 12; padding: 6px 0 10px; border-bottom: 1px solid var(--line); background: #f3f5f2; }

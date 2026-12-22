@@ -51,41 +51,32 @@ try {
           return el.scrollHeight <= el.clientHeight + 1 && lastRow.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1
         }), true)
       }
-      for (const kind of ['フレコン', '紙袋']) {
-        const region = page.getByRole('region', { name: `${kind}の集計`, exact: true })
-        await assertFullHeight(region.locator('.inspection-progress-table-wrap'), 30)
-        for (const status of ['inspected', 'uninspected']) {
-          const detail = region.locator(`.inspection-record-detail-list.${status}`)
-          await detail.locator('summary').click()
-          assert.equal(await detail.getAttribute('open'), '')
-          await assertFullHeight(detail.locator('.inspection-record-detail-table-wrap'), 15)
-        }
-      }
-
-      const paper = page.getByRole('region', { name: '紙袋の集計', exact: true })
-      const lastSummary = paper.locator('.inspection-record-detail-list.uninspected summary')
-      await lastSummary.evaluate(el => el.scrollIntoView({ block: 'center' }))
+      const region = page.getByRole('region', { name: '青森県の集計', exact: true })
+      const tableWrap = region.locator('.inspection-progress-table-wrap')
+      await assertFullHeight(tableWrap, 60)
+      assert.equal(await page.locator('.inspection-record-detail-list').count(), 0)
+      const middleRow = tableWrap.locator('tbody tr').nth(30)
+      await middleRow.evaluate(el => el.scrollIntoView({ block: 'center' }))
       const beforeWheel = await page.evaluate(() => window.scrollY)
-      const summaryBox = await lastSummary.boundingBox()
+      const summaryBox = await middleRow.boundingBox()
       // A vertical wheel over the table moves the page, never the rows inside the table.
-      await page.mouse.move(summaryBox.x + summaryBox.width / 2, summaryBox.y + summaryBox.height + 15)
+      await page.mouse.move(Math.min(width - 20, summaryBox.x + 40), summaryBox.y + summaryBox.height / 2)
       await page.mouse.wheel(0, 10000)
       await page.waitForFunction(start => {
-        const wrap = document.querySelector('[data-kind="paper"] .uninspected .inspection-record-detail-table-wrap')
+        const wrap = document.querySelector('.inspection-progress-table-wrap')
         const box = wrap.querySelector('tbody tr:last-child').getBoundingClientRect()
         const nav = document.querySelector('.bottom-nav').getBoundingClientRect()
         return window.scrollY > start && wrap.scrollTop === 0 && box.top >= 64 && box.bottom <= (nav.top > innerHeight / 2 ? nav.top : innerHeight)
       }, beforeWheel, { timeout: 3000 })
       if (artifacts) await page.screenshot({ path: path.join(artifacts, `aggregate-bottom-${width}x${height}.png`) })
 
-      const tableWrap = paper.locator('.inspection-progress-table-wrap')
       await tableWrap.locator('thead th').first().scrollIntoViewIfNeeded()
       const canScrollHorizontally = await tableWrap.evaluate(el => el.scrollWidth > el.clientWidth)
       if (width === 390) assert.equal(canScrollHorizontally, true)
       if (canScrollHorizontally) {
         await tableWrap.locator('thead th').first().hover()
         await page.mouse.wheel(2000, 0)
-        await page.waitForFunction(() => document.querySelector('[data-kind="paper"] .inspection-progress-table-wrap').scrollLeft > 0)
+        await page.waitForFunction(() => document.querySelector('.inspection-progress-table-wrap').scrollLeft > 0)
       }
       await page.getByRole('button', { name: '検査記録', exact: true }).click()
       await page.getByRole('tab', { name: '一覧', exact: true }).click()

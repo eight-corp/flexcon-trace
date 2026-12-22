@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, ChevronDown, CircleAlert, CircleCheck, ExternalLink, FileText, FilterX, List, Plus, Printer, Save, TableRowsSplit, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, CircleAlert, CircleCheck, ExternalLink, FileText, FilterX, List, Plus, Printer, Save, TableRowsSplit, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { loadAllRows } from '../lib/loadAllRows'
 import { useReportingPeriod } from '../lib/reportingPeriodContext'
@@ -14,11 +14,11 @@ import { TableColumnFilter } from './TableColumnFilter'
 import { ToggleSwitch } from './ToggleSwitch'
 import { formatPrefectureName } from '../lib/prefecture'
 import { selectedInspectionGrade } from '../lib/inspectionGrade'
-import { incompleteInspectionFields, isGradeAllowedForBrand, isInspectionResultComplete } from '../lib/inspectionResult'
+import { isGradeAllowedForBrand, isInspectionResultComplete } from '../lib/inspectionResult'
 import { findWarehouseForInspectionLocation } from '../lib/inspectionWarehouse'
 import { navigateInspectionField } from '../lib/inspectionFieldNavigation'
 import { groupInspectionSummaryRecords, inspectionSummaryKindLabel, type InspectionSummaryKind } from '../lib/inspectionSummaryGroups'
-import { inspectionAggregateDisplayValue, inspectionAggregateGroupKey, matchesInspectionAggregateFilters, type InspectionAggregateColumn, type InspectionAggregateFilters, type InspectionAggregateRow as InspectionProgressRow } from '../lib/inspectionAggregateFilters'
+import { inspectionAggregateDisplayValue, matchesInspectionAggregateFilters, type InspectionAggregateColumn, type InspectionAggregateFilters, type InspectionAggregateRow as InspectionProgressRow } from '../lib/inspectionAggregateFilters'
 import { certificateDefaultRange } from '../lib/certificateDefaultRange'
 import { certificateQuantityConfirmation } from '../lib/certificateQuantityConfirmation'
 import { matchesInspectionPeriod, type InspectionPeriod } from '../lib/inspectionPeriod'
@@ -94,27 +94,6 @@ type GeneratedCertificate = {
   previouslyPrintedCount: number
 }
 type CertificateKind = 'standard' | 'bulk'
-type InspectionDetailRow = {
-  id: string
-  registrationId: string
-  authorizationId: string
-  fiscalYear: number
-  origin: string
-  brand: string
-  kind: 'flexcon' | 'paper'
-  recordNo: number | null
-  quantityKg: number
-  quantityLabel: string
-  authorizationNo: string
-  fullName: string
-  purchaseDate: string
-  inspectionDate: string | null
-  inspectionLocation: string
-  moisture: number | null
-  grade: string | null
-  missingFields: string[]
-  complete: boolean
-}
 type InspectionRegistrationSummaryRow = {
   partialPeriodGroup: boolean
   groupKey: string
@@ -690,59 +669,10 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     { key: 'inspectedQuantity', label: '検査済み合計', numeric: true }, { key: 'uninspectedQuantity', label: '未検査数量', numeric: true },
   ]
   const displayedProgressRows = useMemo(() => inspectionProgressRows.filter(row => matchesInspectionAggregateFilters(row, aggregateFilters, calendarMode)), [inspectionProgressRows, aggregateFilters, calendarMode])
-  const displayedAggregateGroups = useMemo(() => new Set(displayedProgressRows.map(inspectionAggregateGroupKey)), [displayedProgressRows])
   const inspectionProgressTotals = useMemo(() => displayedProgressRows.reduce((totals, row) => ({
     inspected: totals.inspected + row.inspectedQuantity,
     uninspected: totals.uninspected + row.uninspectedQuantity,
   }), { inspected: 0, uninspected: 0 }), [displayedProgressRows])
-  const inspectionDetailRows = useMemo(() => {
-    const authorizationById = new Map(authorizations.map((authorization) => [authorization.id, authorization]))
-    const commonDetail = (item: FlexconInspection | PaperBagInspection) => {
-      const authorization = authorizationById.get(item.authorization_id)
-      return {
-        id: item.id,
-        registrationId: item.registration_id,
-        authorizationId: item.authorization_id,
-        fiscalYear: item.fiscal_year,
-        origin: formatPrefectureName(authorization?.prefecture) || '産地未登録',
-        brand: item.brand?.trim() || '銘柄未登録',
-        authorizationNo: authorization?.authorization_no ?? '',
-        fullName: authorization?.full_name ?? '氏名未登録',
-        purchaseDate: item.purchase_date,
-        inspectionDate: item.inspection_date,
-        inspectionLocation: item.inspection_location ?? '',
-        moisture: item.moisture === null ? null : Number(item.moisture),
-        grade: selectedInspectionGrade(item.grade) || null,
-        missingFields: incompleteInspectionFields(item),
-        complete: isInspectionResultComplete(item),
-      }
-    }
-    const rows: InspectionDetailRow[] = [
-      ...periodFlexcons.map((item) => ({
-        ...commonDetail(item),
-        kind: 'flexcon' as const,
-        recordNo: item.flexcon_no,
-        quantityKg: item.quantity_kg,
-        quantityLabel: `${item.quantity_kg.toLocaleString()}kg`,
-      })),
-      ...periodPaperBags.map((item) => ({
-        ...commonDetail(item),
-        kind: 'paper' as const,
-        recordNo: null,
-        quantityKg: item.bag_count * 30,
-        quantityLabel: `${item.bag_count.toLocaleString()}袋 / ${(item.bag_count * 30).toLocaleString()}kg`,
-      })),
-    ]
-    return rows.sort((left, right) => (
-      right.fiscalYear - left.fiscalYear
-      || left.origin.localeCompare(right.origin, 'ja', { numeric: true })
-      || left.brand.localeCompare(right.brand, 'ja', { numeric: true })
-      || AUTHORIZATION_NO_COLLATOR.compare(left.authorizationNo, right.authorizationNo)
-      || left.kind.localeCompare(right.kind)
-      || (left.recordNo ?? 0) - (right.recordNo ?? 0)
-      || left.purchaseDate.localeCompare(right.purchaseDate)
-    ))
-  }, [authorizations, periodFlexcons, periodPaperBags])
 
   const locationOptions = inspectionOptions.filter((item) => item.active && item.option_type === 'location')
   const inspectorOptions = inspectionOptions.filter((item) => item.active && item.option_type === 'inspector')
@@ -1270,47 +1200,40 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     return documentPrintStatus?.counts ? documentPrintStatus.counts[kind] ?? 0 : undefined
   }
 
-  const openInspectionDetail = (row: InspectionDetailRow) => {
-    onSelectedRecordTargetChange({ kind: row.kind, id: row.id })
-    onSelectedRegistrationChange(row.registrationId)
-    onSelectedAuthorizationChange(row.authorizationId)
-  }
-  const renderInspectionDetailList = (title: string, rows: InspectionDetailRow[], tone: 'inspected' | 'uninspected') => {
-    const totalQuantity = rows.reduce((total, row) => total + row.quantityKg, 0)
-    return <details className={`inspection-record-detail-list ${tone}`}>
-      <summary><span>{title}</span><span>{rows.length.toLocaleString()}件　{totalQuantity.toLocaleString()}kg <ChevronDown size={17} aria-hidden="true" /></span></summary>
-      <div className="inspection-record-detail-table-wrap"><table className="inspection-record-detail-table">
-        <thead><tr><th>産年</th><th>産地</th><th>銘柄</th><th>種別</th><th>№</th><th>数量</th><th>委任状№</th><th>氏名</th><th>仕入日</th><th>検査日</th><th>検査場所</th><th>水分</th><th>等級</th><th>未記入</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={`${row.kind}-${row.id}`} tabIndex={0} onClick={() => openInspectionDetail(row)} onKeyDown={(event) => { if (event.key === 'Enter') openInspectionDetail(row) }}>
-          <td>{displayCropYear(row.fiscalYear)}</td><td>{row.origin}</td><td>{row.brand}</td><td>{row.kind === 'flexcon' ? 'フレコン' : '紙袋'}</td><td>{row.recordNo ?? '-'}</td><td>{row.quantityLabel}</td><td>{row.authorizationNo}</td><td><strong>{row.fullName}</strong></td><td>{displayDate(row.purchaseDate)}</td><td>{displayDate(row.inspectionDate)}</td><td>{row.inspectionLocation}</td><td>{row.moisture === null ? '' : `${row.moisture.toFixed(1)}%`}</td><td>{row.grade ?? ''}</td><td>{row.missingFields.join('、')}</td>
-        </tr>)}
-        {rows.length === 0 && <tr><td colSpan={14} className="empty-state">該当する検査記録はありません</td></tr>}</tbody>
-      </table></div>
-    </details>
-  }
-  const renderInspectionAggregate = (kind: InspectionProgressRow['kind'], title: string) => {
-    const rows = displayedProgressRows.filter((row) => row.kind === kind)
-    const details = inspectionDetailRows.filter((row) => row.kind === kind && displayedAggregateGroups.has(inspectionAggregateGroupKey(row)))
+  const renderInspectionAggregate = (origin: string) => {
+    const rows = displayedProgressRows.filter(row => row.origin === origin)
+    const pairs = new Map<string, InspectionProgressRow[]>()
+    for (const row of rows) {
+      const key = JSON.stringify([row.fiscalYear, row.brand])
+      const pair = pairs.get(key) ?? []
+      pair.push(row)
+      pairs.set(key, pair)
+    }
     const totals = rows.reduce((total, row) => ({
       inspected: total.inspected + row.inspectedQuantity,
       uninspected: total.uninspected + row.uninspectedQuantity,
     }), { inspected: 0, uninspected: 0 })
-    return <section className="inspection-aggregate-kind" data-kind={kind} aria-label={`${title}の集計`}>
-      <div className="section-title">
-        <div><h3>{title}</h3>{kind === 'flexcon' && <span>推フレ・バラ</span>}</div>
-        <div className="inspection-progress-totals"><span>検査済み <strong>{totals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{totals.uninspected.toLocaleString()}kg</strong></span></div>
-      </div>
+    const renderHeader = (column: typeof aggregateColumns[number]) => <th key={column.key} className={column.numeric ? 'numeric-cell' : undefined}><div className="shipment-column-heading inspection-aggregate-column-heading"><span>{column.label}</span><TableColumnFilter label={column.label} values={[...new Set(inspectionProgressRows.map(row => inspectionAggregateDisplayValue(row, column.key, calendarMode)))].sort((left, right) => left.localeCompare(right, 'ja', { numeric: true }))} selectedValues={aggregateFilters.columnFilters[column.key]} onChange={values => changeAggregateColumnFilter(column.key, values)} textValue={aggregateFilters.textFilters[column.key] ?? ''} onTextChange={value => changeAggregateTextFilter(column.key, value)} openRight={column.key === 'fiscalYear' || column.key === 'origin'} /></div></th>
+    return <section key={origin} className="inspection-aggregate-prefecture" aria-label={`${origin}の集計`}>
+      <div className="section-title"><h3>{origin}</h3><div className="inspection-progress-totals"><span>検査済み <strong>{totals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{totals.uninspected.toLocaleString()}kg</strong></span></div></div>
       <div className="inspection-progress-table-wrap"><table className="inspection-progress-table">
-        <thead><tr>{aggregateColumns.map(column => <th key={column.key} className={column.numeric ? 'numeric-cell' : undefined}><div className="shipment-column-heading inspection-aggregate-column-heading"><span>{column.label}</span><TableColumnFilter label={column.label} values={[...new Set(inspectionProgressRows.map(row => inspectionAggregateDisplayValue(row, column.key, calendarMode)))].sort((left, right) => left.localeCompare(right, 'ja', { numeric: true }))} selectedValues={aggregateFilters.columnFilters[column.key]} onChange={values => changeAggregateColumnFilter(column.key, values)} textValue={aggregateFilters.textFilters[column.key] ?? ''} onTextChange={value => changeAggregateTextFilter(column.key, value)} openRight={column.key === 'fiscalYear' || column.key === 'origin'} /></div></th>)}</tr></thead>
-        <tbody>{rows.map((row) => <tr key={JSON.stringify([row.fiscalYear, row.origin, row.brand])}>
-          <td>{displayCropYear(row.fiscalYear)}</td><td>{row.origin}</td><td>{row.brand}</td>{inspectionAggregateGrades.map((grade) => <td className="inspection-progress-grade numeric-cell" key={grade}>{row.inspectedByGrade[grade] ? `${row.inspectedByGrade[grade].toLocaleString()}kg` : ''}</td>)}<td className="inspection-progress-inspected numeric-cell">{row.inspectedQuantity.toLocaleString()}kg</td><td className="inspection-progress-uninspected numeric-cell">{row.uninspectedQuantity.toLocaleString()}kg</td>
-        </tr>)}
-        {rows.length === 0 && <tr><td colSpan={inspectionAggregateGrades.length + 5} className="empty-state">該当する検査記録はありません</td></tr>}</tbody>
+        <thead><tr>{aggregateColumns.slice(0, 3).map(renderHeader)}<th>種別</th>{aggregateColumns.slice(3).map(renderHeader)}</tr></thead>
+        <tbody>{[...pairs.entries()].flatMap(([key, pair]) => {
+          const base = pair[0]
+          return (['flexcon', 'paper'] as const).map((kind, index) => {
+            const row = pair.find(item => item.kind === kind)
+            const excluded = !row && inspectionProgressRows.some(item => item.origin === origin && item.fiscalYear === base.fiscalYear && item.brand === base.brand && item.kind === kind)
+            return <tr key={`${key}:${kind}`} data-kind={kind} className={index === 0 ? 'inspection-aggregate-pair-start' : 'inspection-aggregate-pair-end'}>
+              {index === 0 && <><td rowSpan={2}>{displayCropYear(base.fiscalYear)}</td><td rowSpan={2}>{origin}</td><td rowSpan={2}>{base.brand}</td></>}
+              <td>{kind === 'flexcon' ? 'フレコン' : '紙袋'}</td>
+              {inspectionAggregateGrades.map(grade => <td className="inspection-progress-grade numeric-cell" key={grade}>{row?.inspectedByGrade[grade] ? `${row.inspectedByGrade[grade].toLocaleString()}kg` : ''}</td>)}
+              <td className="inspection-progress-inspected numeric-cell">{excluded ? '—' : `${(row?.inspectedQuantity ?? 0).toLocaleString()}kg`}</td>
+              <td className="inspection-progress-uninspected numeric-cell">{excluded ? '—' : `${(row?.uninspectedQuantity ?? 0).toLocaleString()}kg`}</td>
+            </tr>
+          })
+        })}
+        {rows.length === 0 && <tr><td colSpan={aggregateColumns.length + 1} className="empty-state">該当する検査記録はありません</td></tr>}</tbody>
       </table></div>
-      <div className="inspection-record-detail-lists">
-        {renderInspectionDetailList('検査済み詳細一覧', details.filter((row) => row.complete), 'inspected')}
-        {renderInspectionDetailList('未検査詳細一覧', details.filter((row) => !row.complete), 'uninspected')}
-      </div>
     </section>
   }
   const openDetailAddition = (kind: DetailAdditionKind) => {
@@ -1431,8 +1354,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
           <div className="inspection-progress-totals"><span>検査済み <strong>{inspectionProgressTotals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{inspectionProgressTotals.uninspected.toLocaleString()}kg</strong></span></div>
         </div>
         {invalidInspectionPeriod && <div className="inline-error" role="alert">開始日は終了日以前にしてください。</div>}
-        {renderInspectionAggregate('flexcon', 'フレコン')}
-        {renderInspectionAggregate('paper', '紙袋')}
+        {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort((a, b) => a.localeCompare(b, 'ja')) : ['産地未登録']).map(renderInspectionAggregate)}
       </section>}
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
         <thead><tr>{SUMMARY_COLUMNS.map((column) => <InspectionSummaryColumnHeader key={column.key} column={column} sort={summarySort} values={summaryFilterValues[column.key]} selectedValues={summaryColumnFilters[column.key]} textValue={summaryTextFilters[column.key] ?? ''} onSort={changeSummarySort} onFilterChange={changeSummaryColumnFilter} onTextChange={changeSummaryTextFilter} />)}{!readOnly && <th className="inspection-summary-actions-heading">操作</th>}</tr></thead>

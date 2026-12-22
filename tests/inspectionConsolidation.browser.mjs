@@ -599,9 +599,12 @@ try {
       const progress = page.locator('.inspection-progress-section')
       const startDate = progress.getByRole('textbox', { name: '期間の開始日', exact: true })
       const endDate = progress.getByRole('textbox', { name: '期間の終了日', exact: true })
-      const flexconProgress = progress.locator('.inspection-aggregate-kind[data-kind="flexcon"]')
-      const paperProgress = progress.locator('.inspection-aggregate-kind[data-kind="paper"]')
-      const kindTotals = kind => kind.locator('.inspection-progress-totals strong').allTextContents()
+      const flexconProgress = progress.locator('.inspection-progress-table tbody tr[data-kind="flexcon"]')
+      const paperProgress = progress.locator('.inspection-progress-table tbody tr[data-kind="paper"]')
+      const kindTotals = async kind => Promise.all(['inspected', 'uninspected'].map(async status => {
+        const values = await kind.locator(`.inspection-progress-${status}`).allTextContents()
+        return `${values.reduce((sum, value) => sum + (Number(value.replace(/[,kg]/g, '')) || 0), 0).toLocaleString('en-US')}kg`
+      }))
       const progressTotals = async () => {
         const overall = await progress.locator(':scope > .section-title > .inspection-progress-totals strong').allTextContents()
         const flexcon = await kindTotals(flexconProgress)
@@ -619,8 +622,6 @@ try {
       assert.deepEqual(await progressTotals(), ['2,040kg', '0kg'])
       assert.deepEqual(await kindTotals(flexconProgress), ['2,040kg', '0kg'])
       assert.deepEqual(await kindTotals(paperProgress), ['0kg', '0kg'])
-      assert.match(await flexconProgress.locator('.inspection-record-detail-list.inspected summary').innerText(), /2件\s+2,040kg/)
-      assert.match(await paperProgress.locator('.inspection-record-detail-list.uninspected summary').innerText(), /0件\s+0kg/)
       await endDate.fill('令和8年9月30日')
       await endDate.press('Tab')
       assert.deepEqual(await progressTotals(), ['1,020kg', '0kg'])
@@ -632,7 +633,6 @@ try {
       assert.deepEqual(await progressTotals(), ['1,020kg', '300kg'])
       assert.deepEqual(await kindTotals(flexconProgress), ['1,020kg', '0kg'])
       assert.deepEqual(await kindTotals(paperProgress), ['0kg', '300kg'])
-      assert.match(await paperProgress.locator('.inspection-record-detail-list.uninspected summary').innerText(), /1件\s+300kg/)
       if (process.env.QA_ARTIFACTS) await page.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `inspection-quantity-period-${width}.png`) })
       await page.getByRole('tab', { name: '一覧' }).click()
       await page.getByRole('tab', { name: '集計' }).click()
@@ -666,18 +666,10 @@ try {
       assert.deepEqual(await progressTotals(), ['2,390kg', '0kg'])
       assert.deepEqual(await kindTotals(flexconProgress), ['2,090kg', '0kg'])
       assert.deepEqual(await kindTotals(paperProgress), ['300kg', '0kg'])
-      assert.match(await flexconProgress.locator('.inspection-record-detail-list.inspected summary').innerText(), /3件\s+2,090kg/)
-      assert.match(await paperProgress.locator('.inspection-record-detail-list.inspected summary').innerText(), /1件\s+300kg/)
-      const gradeColumn = (await flexconProgress.locator('.inspection-progress-table thead th').allTextContents()).indexOf('1等')
-      assert.equal(await flexconProgress.locator('.inspection-progress-table tbody tr').first().locator('td').nth(gradeColumn).innerText(), '2,090kg')
-      assert.equal(await paperProgress.locator('.inspection-progress-table tbody tr').first().locator('td').nth(gradeColumn).innerText(), '300kg')
-      for (const [kind, expectedKind, count] of [[flexconProgress, 'フレコン', 3], [paperProgress, '紙袋', 1]]) {
-        await kind.locator('.inspection-record-detail-list.inspected summary').click()
-        const detailRows = kind.locator('.inspection-record-detail-list.inspected tbody tr')
-        assert.equal(await detailRows.count(), count)
-        assert.deepEqual(await detailRows.locator('td:nth-child(4)').allTextContents(), Array(count).fill(expectedKind))
-        await kind.locator('.inspection-record-detail-list.inspected summary').click()
-      }
+      const gradeColumn = (await progress.locator('.inspection-progress-table').first().locator('thead th').allTextContents()).indexOf('1等') - 4
+      assert.equal(await flexconProgress.first().locator('.inspection-progress-grade').nth(gradeColumn).innerText(), '2,090kg')
+      assert.equal(await paperProgress.first().locator('.inspection-progress-grade').nth(gradeColumn).innerText(), '300kg')
+      assert.equal(await progress.locator('.inspection-record-detail-list').count(), 0)
       if (process.env.QA_ARTIFACTS) {
         await progress.scrollIntoViewIfNeeded()
         await page.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `inspection-separated-aggregates-${width}.png`) })
@@ -706,7 +698,6 @@ try {
       assert.deepEqual(await progressTotals(), ['3,410kg', '0kg'])
       assert.deepEqual(await kindTotals(flexconProgress), ['3,110kg', '0kg'])
       assert.deepEqual(await kindTotals(paperProgress), ['300kg', '0kg'])
-      assert.match(await flexconProgress.locator('.inspection-record-detail-list.inspected summary').innerText(), /4件\s+3,110kg/)
 
       await page.getByRole('tab', { name: '一覧' }).click()
       await openFilter('検査日')
@@ -718,7 +709,6 @@ try {
       assert.deepEqual(await progressTotals(), ['0kg', '90kg'])
       assert.deepEqual(await kindTotals(flexconProgress), ['0kg', '0kg'])
       assert.deepEqual(await kindTotals(paperProgress), ['0kg', '90kg'])
-      assert.match(await paperProgress.locator('.inspection-record-detail-list.uninspected summary').innerText(), /1件\s+90kg/)
       await page.getByRole('tab', { name: '一覧' }).click()
       await openFilter('仕入日')
       await page.getByRole('searchbox', { name: '仕入日を文字で絞り込む', exact: true }).fill('令和8年9月1日')
