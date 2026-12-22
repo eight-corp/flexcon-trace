@@ -10,7 +10,7 @@ export type InspectionAggregateRow = {
   inspectedQuantity: number
   uninspectedQuantity: number
 }
-export type InspectionAggregateColumn = 'fiscalYear' | 'origin' | 'brand' | 'inspectedQuantity' | 'uninspectedQuantity' | `grade:${string}`
+export type InspectionAggregateColumn = 'fiscalYear' | 'origin' | 'brand' | 'inspectedQuantity' | 'uninspectedQuantity' | 'totalQuantity' | `grade:${string}`
 export type InspectionAggregateFilters = {
   columnFilters: Partial<Record<InspectionAggregateColumn, string[]>>
   textFilters: Partial<Record<InspectionAggregateColumn, string>>
@@ -24,6 +24,7 @@ export function inspectionAggregateDisplayValue(row: InspectionAggregateRow, key
   if (key === 'fiscalYear') return formatDisplayCropYear(row.fiscalYear, mode)
   if (key === 'origin' || key === 'brand') return row[key]
   if (key === 'inspectedQuantity' || key === 'uninspectedQuantity') return `${row[key].toLocaleString()}kg`
+  if (key === 'totalQuantity') return `${(row.inspectedQuantity + row.uninspectedQuantity).toLocaleString()}kg`
   const quantity = row.inspectedByGrade[key.slice('grade:'.length)]
   return quantity ? `${quantity.toLocaleString()}kg` : ''
 }

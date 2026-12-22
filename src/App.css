@@ -1189,6 +1189,9 @@
 .inspection-aggregate-column-heading > span { align-self: center; }
 .inspection-progress-table .numeric-cell .inspection-aggregate-column-heading { justify-content: flex-end; }
 .inspection-progress-table td.inspection-progress-inspected, .inspection-progress-table td.inspection-progress-uninspected { font-weight: 700; }
+.inspection-progress-table .inspection-progress-total { background: #e9f1e9; font-weight: 700; }
+.inspection-progress-table tfoot th, .inspection-progress-table tfoot td { background: #eef2ee; border-top: 1px solid #98a69a; border-bottom: 0; font-weight: 700; box-shadow: none; }
+.inspection-progress-table tfoot .inspection-progress-total { background: #dce9dc; }
 .inspection-progress-grade { color: #405148; }
 .inspection-progress-table th:last-child, .inspection-progress-table td:last-child { border-right: 0; }
 .inspection-progress-table tbody tr:last-child td { border-bottom: 0; }

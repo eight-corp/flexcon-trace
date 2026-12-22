@@ -11,6 +11,7 @@ test('aggregate filters use exactly the displayed years, quantities and blank gr
   assert.equal(inspectionAggregateDisplayValue(row, 'grade:合格', 'wareki'), '2,000kg')
   assert.equal(inspectionAggregateDisplayValue(row, 'grade:1等', 'wareki'), '')
   assert.equal(inspectionAggregateDisplayValue(row, 'inspectedQuantity', 'wareki'), '2,000kg')
+  assert.equal(inspectionAggregateDisplayValue(row, 'totalQuantity', 'wareki'), '2,050kg')
   assert.equal(inspectionAggregateDisplayValue({ ...row, uninspectedQuantity: 0 }, 'uninspectedQuantity', 'wareki'), '0kg')
 })
 
