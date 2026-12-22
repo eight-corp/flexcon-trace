@@ -70,11 +70,11 @@ try {
           body = null
         } else if (resource === 'rpc/flexcon_list_authorization_field_areas') {
           body = fieldAreas.filter(row => row.authorization_id === route.request().postDataJSON().p_authorization_id)
-        } else if (resource === 'rpc/flexcon_save_authorization_field_area') {
+        } else if (resource === 'rpc/flexcon_save_authorization_brand_field_area') {
           const args = route.request().postDataJSON()
           assert.equal(args.p_region, 'tsugaru')
-          assert.equal(args.p_area_a, 100)
-          fieldAreas.push({ authorization_id: args.p_authorization_id, fiscal_year: args.p_fiscal_year, region: args.p_region, area_a: args.p_area_a })
+          assert.equal(args.p_area_a, args.p_brand === 'まっしぐら' ? 100 : 50)
+          fieldAreas.push({ authorization_id: args.p_authorization_id, fiscal_year: args.p_fiscal_year, brand: args.p_brand, region: args.p_region, area_a: args.p_area_a })
           body = null
         } else if (resource === 'flexcon_authorizations') {
           await new Promise(resolve => setTimeout(resolve, 80))
@@ -188,6 +188,7 @@ try {
           const yearInput = history.getByRole('spinbutton', { name: '年度' })
           const isWestern = await yearInput.getAttribute('min') === '2019'
           await yearInput.fill(isWestern ? '2026' : '8')
+          await history.getByLabel('銘柄', { exact: true }).selectOption('まっしぐら')
           await history.getByLabel('地域').selectOption('tsugaru')
           await history.getByLabel('圃場面積（a）').fill('100')
           await history.getByRole('button', { name: '圃場面積を保存', exact: true }).click()
@@ -200,6 +201,13 @@ try {
           await history.getByRole('button', { name: '銘柄を保存' }).click()
           await history.getByRole('cell', { name: 'まっしぐら', exact: true }).waitFor()
           await history.getByRole('cell', { name: 'つがるロマン', exact: true }).waitFor()
+          const secondBrand = history.locator('tbody tr').filter({ has: page.getByRole('cell', { name: 'つがるロマン', exact: true }) })
+          await secondBrand.getByRole('button', { name: '設定', exact: true }).click()
+          await history.getByLabel('地域').selectOption('tsugaru')
+          await history.getByLabel('圃場面積（a）').fill('50')
+          await history.getByRole('button', { name: '圃場面積を保存', exact: true }).click()
+          await secondBrand.locator('td').last().getByText('50', { exact: true }).waitFor()
+          assert.equal(await history.locator('tbody tr').filter({ has: page.getByRole('cell', { name: 'まっしぐら', exact: true }) }).locator('td').last().textContent(), '100')
         }
         await editor.getByRole('button', { name: '取消', exact: true }).click()
         assert.deepEqual(await wrap.evaluate(position), saved)

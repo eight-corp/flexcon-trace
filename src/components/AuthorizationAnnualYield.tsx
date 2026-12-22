@@ -98,11 +98,11 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [editor, setEditor] = useState<{ year: string; region: YieldRegion | ''; area: string } | null>(null)
+  const [editor, setEditor] = useState<{ year: string; brand: string; region: YieldRegion | ''; area: string; assignLegacy: boolean } | null>(null)
   const [plans, setPlans] = useState<PlannedBrands[]>([])
   const [brandOptions, setBrandOptions] = useState<InspectionOption[]>([])
   const [brandEditor, setBrandEditor] = useState<{ year: string; brands: string[] } | null>(null)
-  const history = useMemo(() => annualInspectionHistory(flexcons, bags, plans), [flexcons, bags, plans])
+  const history = useMemo(() => annualInspectionHistory(flexcons, bags, [...plans, ...areas.filter(area => area.brand).map(area => ({ ...area, brands: [area.brand] }))]), [flexcons, bags, plans, areas])
   const inferredRegion = yieldRegionFromAddress(authorization)
   const brandType = inferredRegion === 'iwate' ? 'brand_iwate' : inferredRegion || authorization.prefecture?.includes('青森') ? 'brand_aomori' : null
   useEffect(() => {
@@ -127,9 +127,9 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
     return () => { cancelled = true }
   }, [workerId, authorization.id])
   const years = [...new Set([...history.keys(), ...areas.map(row => row.fiscal_year)])].sort((a, b) => b - a)
-  const edit = (year: string) => {
-    const row = areas.find(area => area.fiscal_year === Number(year))
-    setEditor({ year, region: row?.region ?? inferredRegion, area: String(row?.area_a ?? '') })
+  const edit = (year: string, brand = '', assignLegacy = false) => {
+    const row = areas.find(area => area.fiscal_year === Number(year) && area.brand === (assignLegacy ? '' : brand))
+    setEditor({ year, brand, region: row?.region ?? inferredRegion, area: String(row?.area_a ?? ''), assignLegacy })
   }
   const editBrands = (year: string) => {
     setBrandEditor({ year, brands: plans.find(plan => plan.fiscal_year === Number(year))?.brands ?? [] })
@@ -156,13 +156,13 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
     if (!editor || busy || !loaded) return
     const fiscalYear = Number(editor.year)
     const area = Number(editor.area)
-    if (!Number.isInteger(fiscalYear) || fiscalYear < 1 || fiscalYear > 99 || !editor.region || !editor.area.trim() || !Number.isFinite(area) || area < 0) { setError('産年・地域・圃場面積を入力してください。'); return }
-    const next: FieldArea = { authorization_id: authorization.id, fiscal_year: fiscalYear, region: editor.region, area_a: area }
+    if (!Number.isInteger(fiscalYear) || fiscalYear < 1 || fiscalYear > 99 || !editor.brand || !editor.region || !editor.area.trim() || !Number.isFinite(area) || area < 0) { setError('産年・銘柄・地域・圃場面積を入力してください。'); return }
+    const next: FieldArea = { authorization_id: authorization.id, fiscal_year: fiscalYear, brand: editor.brand, region: editor.region, area_a: area }
     setBusy(true); setError('')
     try {
-      const { error } = await supabase.rpc('flexcon_save_authorization_field_area', { p_worker_id: workerId, p_authorization_id: authorization.id, p_fiscal_year: fiscalYear, p_region: next.region, p_area_a: area })
+      const { error } = await supabase.rpc('flexcon_save_authorization_brand_field_area', { p_worker_id: workerId, p_authorization_id: authorization.id, p_fiscal_year: fiscalYear, p_brand: next.brand, p_region: next.region, p_area_a: area, p_assign_legacy: editor.assignLegacy })
       if (error) throw error
-      setAreas(current => [...current.filter(row => row.fiscal_year !== fiscalYear), next])
+      setAreas(current => [...current.filter(row => row.fiscal_year !== fiscalYear || (row.brand !== next.brand && !(editor.assignLegacy && !row.brand))), next])
       setEditor(null)
     } catch (error) { setError(errorMessage(error)) } finally { setBusy(false) }
   }
@@ -180,27 +180,38 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
       <button className="primary-button" type="submit" disabled={busy}>銘柄を保存</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setBrandEditor(null)}>銘柄設定を取消</button>
     </form>}
     {editor && <form className="annual-yield-form" onSubmit={save}>
-      <label>産年<JapaneseFiscalYearInput value={editor.year} onChange={edit} disabled={busy} required /></label>
+      <label>産年<JapaneseFiscalYearInput value={editor.year} onChange={year => edit(year)} disabled={busy || editor.assignLegacy} required /></label>
+      <label>銘柄<select aria-label="銘柄" value={editor.brand} onChange={event => editor.assignLegacy ? setEditor({ ...editor, brand: event.target.value }) : edit(editor.year, event.target.value)} disabled={busy} required>
+        <option value="">選択してください</option>
+        {[...new Set([...(history.get(Number(editor.year))?.keys() ?? []), ...brandOptions.filter(option => !brandType || option.option_type === 'brand' || option.option_type === brandType).map(option => option.name)])].filter(brand => brand !== '銘柄未設定' && (!editor.assignLegacy || !areas.some(area => area.fiscal_year === Number(editor.year) && area.brand === brand))).map(brand => <option key={brand} value={brand}>{brand}</option>)}
+      </select></label>
       <label>地域<select value={editor.region} onChange={event => setEditor({ ...editor, region: event.target.value as YieldRegion | '' })} disabled={busy} required><option value="">選択してください</option>{YIELD_REGIONS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}</select></label>
       <label>圃場面積（a）<input type="number" min="0" step="0.01" value={editor.area} onChange={event => setEditor({ ...editor, area: event.target.value })} disabled={busy} required /></label>
       <button className="primary-button" type="submit" disabled={busy}>圃場面積を保存</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setEditor(null)}>面積設定を取消</button>
     </form>}
     <div className="annual-yield-table-wrap"><table className="annual-yield-table">
-      <thead><tr><th>産年</th><th>銘柄</th>{HISTORY_GRADES.map(grade => <th key={grade}>{grade}</th>)}<th>合計（俵）</th><th>地域</th><th>圃場面積（a）</th><th>標準単収（kg/10a）</th><th>収穫見込み（俵）</th></tr></thead>
+      <thead><tr><th>地域</th><th>標準単収（kg/10a）</th><th>産年</th><th>銘柄</th><th>圃場面積（a）</th>{HISTORY_GRADES.map(grade => <th key={grade}>{grade}</th>)}<th>合計（俵）</th><th>収穫見込み（俵）</th></tr></thead>
       <tbody>{years.flatMap(year => {
         const brands = [...(history.get(year)?.values() ?? [])].sort((a, b) => a.brand.localeCompare(b.brand, 'ja'))
-        const area = areas.find(row => row.fiscal_year === year)
         const standard = standards.find(row => row.fiscal_year === year)
-        const region = area?.region ?? inferredRegion
-        const expected = expectedHarvestBales(area, standard)
-        const count = Math.max(1, brands.length)
-        return (brands.length ? brands : [null]).map((row, index) => <tr key={`${year}:${row?.brand ?? ''}`} className={index === 0 ? 'annual-yield-year-start' : undefined}>
+        const legacy = areas.find(area => area.fiscal_year === year && !area.brand)
+        const rows = [...brands, ...(legacy || !brands.length ? [null] : [])]
+        const count = rows.length
+        return rows.map((row, index) => {
+          const area = row ? areas.find(item => item.fiscal_year === year && item.brand === row.brand) : undefined
+          const region = area?.region ?? legacy?.region ?? inferredRegion
+          const expected = expectedHarvestBales(area, standard)
+          return <tr key={`${year}:${row?.brand ?? ''}`} className={index === 0 ? 'annual-yield-year-start' : undefined}>
+          <td>{YIELD_REGIONS.find(item => item.key === region)?.label ?? '未設定'}</td>
+          <td className="numeric-cell">{region ? standard?.[region] ?? '—' : '—'}</td>
           {index === 0 && <td rowSpan={count}>{formatCropYear(year)}<br /><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => editBrands(String(year))}>銘柄設定</button></td>}
-          <td>{row?.brand ?? '—'}</td>
+          <td>{row?.brand ?? (legacy ? '銘柄未割当（年合計）' : '—')}</td>
+          <td className="numeric-cell"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(String(year), row?.brand === '銘柄未設定' ? '' : row?.brand ?? '', !row && Boolean(legacy))}>{area ? Number(area.area_a).toLocaleString() : !row && legacy ? `${Number(legacy.area_a).toLocaleString()}（割当）` : '設定'}</button></td>
           {HISTORY_GRADES.map(grade => <td className="numeric-cell" key={grade}>{row ? formatBales(row.quantities[grade] / 60) : '—'}</td>)}
           <td className="numeric-cell">{row ? formatBales(row.total / 60) : '—'}</td>
-          {index === 0 && <><td rowSpan={count}>{YIELD_REGIONS.find(item => item.key === region)?.label ?? '未設定'}</td><td rowSpan={count} className="numeric-cell"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(String(year))}>{area ? Number(area.area_a).toLocaleString() : '設定'}</button></td><td rowSpan={count} className="numeric-cell">{region ? standard?.[region] ?? '—' : '—'}</td><td rowSpan={count} className="numeric-cell">{expected == null ? '—' : formatBales(expected)}</td></>}
-        </tr>)
+          <td className="numeric-cell">{expected == null ? '—' : formatBales(expected)}</td>
+        </tr>
+        })
       })}</tbody>
     </table>{years.length === 0 && <p className="empty-state">検査記録・圃場面積の登録がありません。</p>}</div>
   </section>

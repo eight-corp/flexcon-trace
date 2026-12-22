@@ -9,7 +9,7 @@ export const YIELD_REGIONS = [
 ] as const
 export type YieldRegion = typeof YIELD_REGIONS[number]['key']
 export type StandardYield = { fiscal_year: number } & Record<YieldRegion, number | null>
-export type FieldArea = { authorization_id: string; fiscal_year: number; region: YieldRegion; area_a: number }
+export type FieldArea = { authorization_id: string; fiscal_year: number; brand: string; region: YieldRegion; area_a: number }
 export type PlannedBrands = { authorization_id: string; fiscal_year: number; brands: string[] }
 export const HISTORY_GRADES = [...INSPECTION_GRADES, '未検査'] as const
 type HistoryGrade = typeof HISTORY_GRADES[number]
