@@ -1221,6 +1221,9 @@
 .annual-yield-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .annual-yield-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
 .annual-yield-form label > input { width: 130px; }
+.annual-brand-options { display: flex; flex-wrap: wrap; gap: 6px 12px; min-width: 0; max-width: 100%; border: 1px solid var(--line); padding: 6px 10px; }
+.annual-brand-options label { display: flex; align-items: center; gap: 4px; }
+.annual-brand-options label > input { width: auto; min-height: 0; }
 .annual-yield-table-wrap { overflow-x: auto; max-width: 100%; }
 .annual-yield-table { width: max-content; min-width: min(100%, 520px); border-collapse: collapse; font-size: 13px; }
 .annual-yield-table th, .annual-yield-table td { border: 1px solid var(--line); padding: 5px 8px; white-space: nowrap; vertical-align: middle; }

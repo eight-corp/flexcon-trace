@@ -32,6 +32,7 @@ try {
     const protectedIds = new Set(purchased.map(record => record.id))
     const registrationIds = new Set([records[2].id])
     const fieldAreas = []
+    const plannedBrands = []
     let deletionCalls = 0
     try {
       await context.addInitScript(() => {
@@ -58,6 +59,15 @@ try {
           body = {}
         } else if (resource === 'rpc/flexcon_list_standard_yields') {
           body = [{ fiscal_year: 8, tsugaru: 600, nanbu: 540, iwate: 500 }]
+        } else if (resource === 'flexcon_inspection_options') {
+          body = [{ id: 'brand1', option_type: 'brand_aomori', name: 'まっしぐら', active: true }, { id: 'brand2', option_type: 'brand_aomori', name: 'つがるロマン', active: true }]
+        } else if (resource === 'rpc/flexcon_list_authorization_planned_brands') {
+          body = plannedBrands.filter(row => row.authorization_id === route.request().postDataJSON().p_authorization_id)
+        } else if (resource === 'rpc/flexcon_save_authorization_planned_brands') {
+          const args = route.request().postDataJSON()
+          assert.deepEqual(args.p_brands.sort(), ['つがるロマン', 'まっしぐら'])
+          plannedBrands.push({ authorization_id: args.p_authorization_id, fiscal_year: args.p_fiscal_year, brands: args.p_brands })
+          body = null
         } else if (resource === 'rpc/flexcon_list_authorization_field_areas') {
           body = fieldAreas.filter(row => row.authorization_id === route.request().postDataJSON().p_authorization_id)
         } else if (resource === 'rpc/flexcon_save_authorization_field_area') {
@@ -182,6 +192,14 @@ try {
           await history.getByLabel('圃場面積（a）').fill('100')
           await history.getByRole('button', { name: '圃場面積を保存', exact: true }).click()
           await history.locator('tbody tr td').last().getByText('100', { exact: true }).waitFor()
+          await history.getByRole('button', { name: '銘柄を登録' }).click()
+          const year = history.getByRole('spinbutton', { name: '年度' })
+          await year.fill(isWestern ? '2026' : '8')
+          await history.getByRole('checkbox', { name: 'まっしぐら' }).check()
+          await history.getByRole('checkbox', { name: 'つがるロマン' }).check()
+          await history.getByRole('button', { name: '銘柄を保存' }).click()
+          await history.getByRole('cell', { name: 'まっしぐら', exact: true }).waitFor()
+          await history.getByRole('cell', { name: 'つがるロマン', exact: true }).waitFor()
         }
         await editor.getByRole('button', { name: '取消', exact: true }).click()
         assert.deepEqual(await wrap.evaluate(position), saved)

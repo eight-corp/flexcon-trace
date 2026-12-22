@@ -3,8 +3,8 @@ import { supabase } from '../lib/supabase'
 import { loadAllRows } from '../lib/loadAllRows'
 import { useCalendarMode } from '../lib/calendarMode'
 import { JapaneseFiscalYearInput } from './JapaneseDateInput'
-import { annualInspectionHistory, expectedHarvestBales, formatBales, HISTORY_GRADES, YIELD_REGIONS, type FieldArea, type StandardYield, type YieldRegion } from '../lib/authorizationAnnualYield'
-import type { AuthorizationRecord, FlexconInspection, PaperBagInspection } from '../types'
+import { annualInspectionHistory, expectedHarvestBales, formatBales, yieldRegionFromAddress, HISTORY_GRADES, YIELD_REGIONS, type FieldArea, type PlannedBrands, type StandardYield, type YieldRegion } from '../lib/authorizationAnnualYield'
+import type { AuthorizationRecord, FlexconInspection, InspectionOption, PaperBagInspection } from '../types'
 
 const currentYear = () => String(new Date().getFullYear() - 2018)
 const errorMessage = (error: unknown) => error && typeof error === 'object' && 'message' in error ? String(error.message) : '保存できませんでした。'
@@ -99,23 +99,57 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editor, setEditor] = useState<{ year: string; region: YieldRegion | ''; area: string } | null>(null)
-  const history = useMemo(() => annualInspectionHistory(flexcons, bags), [flexcons, bags])
+  const [plans, setPlans] = useState<PlannedBrands[]>([])
+  const [brandOptions, setBrandOptions] = useState<InspectionOption[]>([])
+  const [brandEditor, setBrandEditor] = useState<{ year: string; brands: string[] } | null>(null)
+  const history = useMemo(() => annualInspectionHistory(flexcons, bags, plans), [flexcons, bags, plans])
+  const inferredRegion = yieldRegionFromAddress(authorization)
+  const brandType = inferredRegion === 'iwate' ? 'brand_iwate' : inferredRegion || authorization.prefecture?.includes('青森') ? 'brand_aomori' : null
   useEffect(() => {
     let cancelled = false
     void Promise.all([
       supabase.rpc('flexcon_list_authorization_field_areas', { p_worker_id: workerId, p_authorization_id: authorization.id }),
       supabase.rpc('flexcon_list_standard_yields', { p_worker_id: workerId }),
-    ]).then(([areaResult, yieldResult]) => {
+      supabase.rpc('flexcon_list_authorization_planned_brands', { p_worker_id: workerId, p_authorization_id: authorization.id }),
+      supabase.from('flexcon_inspection_options').select('*').in('option_type', ['brand', 'brand_aomori', 'brand_iwate']).eq('active', true).order('sort_order').order('name'),
+    ]).then(([areaResult, yieldResult, planResult, optionResult]) => {
       if (cancelled) return
-      if (areaResult.error || yieldResult.error) setError((areaResult.error || yieldResult.error)!.message)
-      else { setAreas(areaResult.data ?? []); setStandards(yieldResult.data ?? []); setLoaded(true) }
+      const loadError = areaResult.error || yieldResult.error || planResult.error || optionResult.error
+      if (loadError) setError(loadError.message)
+      else {
+        setAreas(areaResult.data ?? [])
+        setStandards(yieldResult.data ?? [])
+        setPlans(planResult.data ?? [])
+        setBrandOptions(optionResult.data ?? [])
+        setLoaded(true)
+      }
     })
     return () => { cancelled = true }
   }, [workerId, authorization.id])
   const years = [...new Set([...history.keys(), ...areas.map(row => row.fiscal_year)])].sort((a, b) => b - a)
   const edit = (year: string) => {
     const row = areas.find(area => area.fiscal_year === Number(year))
-    setEditor({ year, region: row?.region ?? (authorization.prefecture?.includes('岩手') ? 'iwate' : ''), area: String(row?.area_a ?? '') })
+    setEditor({ year, region: row?.region ?? inferredRegion, area: String(row?.area_a ?? '') })
+  }
+  const editBrands = (year: string) => {
+    setBrandEditor({ year, brands: plans.find(plan => plan.fiscal_year === Number(year))?.brands ?? [] })
+  }
+  const saveBrands = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!brandEditor || busy || !loaded) return
+    const fiscalYear = Number(brandEditor.year)
+    if (!Number.isInteger(fiscalYear) || fiscalYear < 1 || fiscalYear > 99) {
+      setError('産年を入力してください。')
+      return
+    }
+    const next: PlannedBrands = { authorization_id: authorization.id, fiscal_year: fiscalYear, brands: brandEditor.brands }
+    setBusy(true); setError('')
+    try {
+      const { error } = await supabase.rpc('flexcon_save_authorization_planned_brands', { p_worker_id: workerId, p_authorization_id: authorization.id, p_fiscal_year: fiscalYear, p_brands: next.brands })
+      if (error) throw error
+      setPlans(current => [...current.filter(plan => plan.fiscal_year !== fiscalYear), next])
+      setBrandEditor(null)
+    } catch (error) { setError(errorMessage(error)) } finally { setBusy(false) }
   }
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -133,8 +167,18 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
     } catch (error) { setError(errorMessage(error)) } finally { setBusy(false) }
   }
   return <section className="section-band annual-yield-section">
-      <div className="section-title"><div><h2>産年別検査実績・収穫見込み</h2><span>全期間 / 60kg＝1俵 / 単位は俵</span></div><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(currentYear())}>圃場面積を設定</button></div>
+      <div className="section-title"><div><h2>産年別検査実績・収穫見込み</h2><span>全期間 / 60kg＝1俵 / 単位は俵</span></div><div className="button-row"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => editBrands(currentYear())}>銘柄を登録</button><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(currentYear())}>圃場面積を設定</button></div></div>
     {error && <p className="inline-error" role="alert">{error}</p>}
+    {brandEditor && <form className="annual-yield-form annual-brand-form" onSubmit={saveBrands}>
+      <label>産年<JapaneseFiscalYearInput value={brandEditor.year} onChange={editBrands} disabled={busy} required /></label>
+      <fieldset className="annual-brand-options">
+        <legend>登録銘柄（複数選択可）</legend>
+        {[...new Set([...brandOptions.filter(option => !brandType || option.option_type === 'brand' || option.option_type === brandType).map(option => option.name), ...brandEditor.brands])].map(brand => <label key={brand}>
+          <input type="checkbox" checked={brandEditor.brands.includes(brand)} disabled={busy} onChange={event => setBrandEditor(current => current && ({ ...current, brands: event.target.checked ? [...current.brands, brand] : current.brands.filter(value => value !== brand) }))} />{brand}
+        </label>)}
+      </fieldset>
+      <button className="primary-button" type="submit" disabled={busy}>銘柄を保存</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setBrandEditor(null)}>銘柄設定を取消</button>
+    </form>}
     {editor && <form className="annual-yield-form" onSubmit={save}>
       <label>産年<JapaneseFiscalYearInput value={editor.year} onChange={edit} disabled={busy} required /></label>
       <label>地域<select value={editor.region} onChange={event => setEditor({ ...editor, region: event.target.value as YieldRegion | '' })} disabled={busy} required><option value="">選択してください</option>{YIELD_REGIONS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}</select></label>
@@ -147,14 +191,15 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
         const brands = [...(history.get(year)?.values() ?? [])].sort((a, b) => a.brand.localeCompare(b.brand, 'ja'))
         const area = areas.find(row => row.fiscal_year === year)
         const standard = standards.find(row => row.fiscal_year === year)
+        const region = area?.region ?? inferredRegion
         const expected = expectedHarvestBales(area, standard)
         const count = Math.max(1, brands.length)
         return (brands.length ? brands : [null]).map((row, index) => <tr key={`${year}:${row?.brand ?? ''}`} className={index === 0 ? 'annual-yield-year-start' : undefined}>
-          {index === 0 && <td rowSpan={count}>{formatCropYear(year)}</td>}
+          {index === 0 && <td rowSpan={count}>{formatCropYear(year)}<br /><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => editBrands(String(year))}>銘柄設定</button></td>}
           <td>{row?.brand ?? '—'}</td>
           {HISTORY_GRADES.map(grade => <td className="numeric-cell" key={grade}>{row ? formatBales(row.quantities[grade] / 60) : '—'}</td>)}
           <td className="numeric-cell">{row ? formatBales(row.total / 60) : '—'}</td>
-          {index === 0 && <><td rowSpan={count}>{YIELD_REGIONS.find(region => region.key === area?.region)?.label ?? '未設定'}</td><td rowSpan={count} className="numeric-cell"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(String(year))}>{area ? Number(area.area_a).toLocaleString() : '設定'}</button></td><td rowSpan={count} className="numeric-cell">{area ? standard?.[area.region] ?? '—' : '—'}</td><td rowSpan={count} className="numeric-cell">{expected == null ? '—' : formatBales(expected)}</td></>}
+          {index === 0 && <><td rowSpan={count}>{YIELD_REGIONS.find(item => item.key === region)?.label ?? '未設定'}</td><td rowSpan={count} className="numeric-cell"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(String(year))}>{area ? Number(area.area_a).toLocaleString() : '設定'}</button></td><td rowSpan={count} className="numeric-cell">{region ? standard?.[region] ?? '—' : '—'}</td><td rowSpan={count} className="numeric-cell">{expected == null ? '—' : formatBales(expected)}</td></>}
         </tr>)
       })}</tbody>
     </table>{years.length === 0 && <p className="empty-state">検査記録・圃場面積の登録がありません。</p>}</div>
