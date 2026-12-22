@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, BarChart3, FileUp, Filter, FilterX, Pencil, Plus, Printer, Save, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BarChart3, ClipboardList, FileUp, Filter, FilterX, Plus, Printer, Save, Trash2, X } from 'lucide-react'
 import type { CellValue } from 'read-excel-file/browser'
 import { supabase } from '../lib/supabase'
 import { authorizationAddError, sameAuthorizationPerson } from '../lib/authorizationValidation'
@@ -387,8 +387,13 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
     setModalOpen(true)
   }
 
-  const openInspections = (record: AuthorizationRecord, event: React.MouseEvent<HTMLTableRowElement>) => {
+  const editRow = (record: AuthorizationRecord, event: React.MouseEvent<HTMLTableRowElement>) => {
     if (busy || (event.target as Element).closest('button, input, select, textarea')) return
+    beginEdit(record)
+  }
+
+  const openInspections = (record: AuthorizationRecord) => {
+    if (busy) return
     rememberListPosition()
     onOpenInspections(record.id)
   }
@@ -691,7 +696,7 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
           </thead>
           <tbody>
             {displayRows.map((record) => record ? (
-              <tr className={`authorization-data-row ${inspectionTargetAuthorizationIds?.has(record.id) ? 'authorization-inspection-target' : ''}`} title={inspectionTargetAuthorizationIds?.has(record.id) ? '検査対象の米穀あり' : undefined} key={record.id} onClick={(event) => openInspections(record, event)}>
+              <tr className={`authorization-data-row ${inspectionTargetAuthorizationIds?.has(record.id) ? 'authorization-inspection-target' : ''}`} title={inspectionTargetAuthorizationIds?.has(record.id) ? '検査対象の米穀あり' : undefined} key={record.id} tabIndex={0} onClick={(event) => editRow(record, event)} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === 'Enter') beginEdit(record) }}>
                 <td className="authorization-no">{record.authorization_no}</td>
                 <td className="authorization-name">{record.full_name}</td>
                 <td className="authorization-purchase-cell">{authorizationColumnValue(record, 'purchase_status', inspectionTargetAuthorizationIds)}</td>
@@ -741,11 +746,11 @@ export function AuthorizationManager({ workerId, isAdmin, listState, onListState
                 <td className="authorization-register-cell">
                   <div className="authorization-row-actions">
                     <button className="icon-button" type="button"
-                      title={`委任状№${record.authorization_no}を編集`}
-                      aria-label={`委任状№${record.authorization_no}を編集`}
+                      title={`委任状№${record.authorization_no}の検査記録を開く`}
+                      aria-label={`委任状№${record.authorization_no}の検査記録を開く`}
                       disabled={busy}
-                      onClick={(event) => { event.stopPropagation(); beginEdit(record) }}>
-                      <Pencil size={18} />
+                      onClick={(event) => { event.stopPropagation(); openInspections(record) }}>
+                      <ClipboardList size={18} />
                     </button>
                     <button className="icon-button" type="button"
                       title={!deleteProtectedAuthorizationIds ? '検査記録を確認中のため削除できません' : deleteProtectedAuthorizationIds.has(record.id) ? '検査記録があるため削除できません' : `委任状№${record.authorization_no}を削除`}

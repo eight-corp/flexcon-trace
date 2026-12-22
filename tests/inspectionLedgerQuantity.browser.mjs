@@ -128,7 +128,7 @@ try {
       await listStatus.nth(0).getByRole('button', { name: /格付結果通知票を印刷/ }).click()
       await printFromFooter(gradingDialog)
       await listStatus.nth(0).getByText('印刷済み（1回）', { exact: true }).waitFor()
-      await page.locator('.authorization-data-row').first().locator('.authorization-name').click()
+      await page.locator('.authorization-data-row').first().getByRole('button', { name: /の検査記録を開く$/ }).click()
       await page.locator('.producer-inspection-page').waitFor()
       assert.equal(await page.getByRole('button', { name: /検査請求者別検査台帳|格付結果通知票/ }).count(), 0)
       await page.locator('.producer-inspection-actions').getByText('印刷済み（1回）', { exact: true }).nth(1).waitFor()

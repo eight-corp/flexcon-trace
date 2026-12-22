@@ -96,13 +96,14 @@ try {
       assert.equal(writes, 2)
 
       const secondRow = rows.filter({ has: page.locator('.authorization-no', { hasText: /^2$/ }) })
-      assert.equal(await rows.getByRole('button', { name: /を編集$/ }).count(), 3)
+      assert.equal(await rows.getByRole('button', { name: /の検査記録を開く$/ }).count(), 3)
       await secondRow.locator('td').nth(5).dispatchEvent('dblclick')
       assert.equal(await page.locator('.authorization-cell-editor').count(), 0)
       assert.equal(await dialog.count(), 0)
-      const edit = page.getByRole('button', { name: '委任状№2を編集', exact: true })
-      const editBox = await edit.boundingBox()
-      assert.ok(editBox.x >= 0 && editBox.x + editBox.width <= width, 'Edit stays visible without horizontal scrolling')
+      const inspectionButton = page.getByRole('button', { name: '委任状№2の検査記録を開く', exact: true })
+      const inspectionBox = await inspectionButton.boundingBox()
+      assert.ok(inspectionBox.x >= 0 && inspectionBox.x + inspectionBox.width <= width, 'Inspection button stays visible without horizontal scrolling')
+      const edit = secondRow.locator('.authorization-name')
       await edit.click()
       await dialog.getByRole('heading', { name: '委任状情報を編集', exact: true }).waitFor()
       const modalBox = await dialog.boundingBox()
@@ -165,7 +166,7 @@ try {
       for (const label of flagLabels) {
         assert.equal(await page.getByRole('switch', { name: `1 ${label}`, exact: true }).getAttribute('aria-checked'), 'true')
       }
-      await page.waitForFunction(() => !document.querySelector('button[aria-label="委任状№1を編集"]').disabled)
+      await page.waitForFunction(() => !document.querySelector('button[aria-label="委任状№1の検査記録を開く"]').disabled)
       const flags = (await db.query("select authorization_received, seed_purchase_slip, farming_plan from flexcon_authorizations where authorization_no='1'")).rows[0]
       assert.deepEqual(flags, { authorization_received: true, seed_purchase_slip: true, farming_plan: true })
 
