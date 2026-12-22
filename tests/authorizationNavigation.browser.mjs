@@ -69,7 +69,7 @@ try {
           plannedBrands.push({ authorization_id: args.p_authorization_id, fiscal_year: args.p_fiscal_year, brands: args.p_brands })
           body = null
         } else if (resource === 'rpc/flexcon_list_authorization_field_areas') {
-          body = fieldAreas.filter(row => row.authorization_id === route.request().postDataJSON().p_authorization_id)
+          body = fieldAreas.filter(row => row.authorization_id === route.request().postDataJSON().p_authorization_id).map(row => ({ ...row, fiscal_year: String(row.fiscal_year), area_a: String(row.area_a) }))
         } else if (resource === 'rpc/flexcon_save_authorization_brand_field_area') {
           const args = route.request().postDataJSON()
           assert.equal(args.p_region, 'tsugaru')
@@ -202,12 +202,21 @@ try {
           await history.getByRole('cell', { name: 'まっしぐら', exact: true }).waitFor()
           await history.getByRole('cell', { name: 'つがるロマン', exact: true }).waitFor()
           const secondBrand = history.locator('tbody tr').filter({ has: page.getByRole('cell', { name: 'つがるロマン', exact: true }) })
-          await secondBrand.getByRole('button', { name: '設定', exact: true }).click()
+          await history.getByRole('button', { name: '圃場面積を設定' }).click()
+          await history.getByLabel('銘柄', { exact: true }).selectOption('つがるロマン')
           await history.getByLabel('地域').selectOption('tsugaru')
           await history.getByLabel('圃場面積（a）').fill('50')
           await history.getByRole('button', { name: '圃場面積を保存', exact: true }).click()
           await secondBrand.locator('td').last().getByText('50', { exact: true }).waitFor()
           assert.equal(await history.locator('tbody tr').filter({ has: page.getByRole('cell', { name: 'まっしぐら', exact: true }) }).locator('td').last().textContent(), '100')
+          assert.deepEqual((await history.locator('thead th').allTextContents()).slice(0, 5), ['地域', '産年', '標準単収（kg/10a）', '銘柄', '圃場面積（a）'])
+          assert.equal(await history.locator('tbody button').count(), 0)
+          assert.equal(await secondBrand.locator('.annual-field-area').textContent(), '50')
+          await editor.getByRole('button', { name: '取消', exact: true }).click()
+          await page.mouse.click(Math.max(25, box.x + box.width / 2), box.y + box.height / 2)
+          await editor.waitFor()
+          const savedArea = editor.locator('.annual-yield-section tbody tr').filter({ has: page.getByRole('cell', { name: 'まっしぐら', exact: true }) }).locator('.annual-field-area')
+          await savedArea.getByText('100', { exact: true }).waitFor()
         }
         await editor.getByRole('button', { name: '取消', exact: true }).click()
         assert.deepEqual(await wrap.evaluate(position), saved)

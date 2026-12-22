@@ -117,7 +117,12 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
       const loadError = areaResult.error || yieldResult.error || planResult.error || optionResult.error
       if (loadError) setError(loadError.message)
       else {
-        setAreas(areaResult.data ?? [])
+        setAreas((areaResult.data ?? []).map((row: FieldArea) => ({
+          ...row,
+          fiscal_year: Number(row.fiscal_year),
+          brand: row.brand?.trim() ?? '',
+          area_a: Number(row.area_a),
+        })))
         setStandards(yieldResult.data ?? [])
         setPlans(planResult.data ?? [])
         setBrandOptions(optionResult.data ?? [])
@@ -130,6 +135,11 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
   const edit = (year: string, brand = '', assignLegacy = false) => {
     const row = areas.find(area => area.fiscal_year === Number(year) && area.brand === (assignLegacy ? '' : brand))
     setEditor({ year, brand, region: row?.region ?? inferredRegion, area: String(row?.area_a ?? ''), assignLegacy })
+  }
+  const startAreaEditor = () => {
+    const year = years[0] ?? Number(currentYear())
+    const firstBrand = [...(history.get(year)?.keys() ?? [])].find(brand => brand !== '銘柄未設定') ?? ''
+    edit(String(year), firstBrand)
   }
   const editBrands = (year: string) => {
     setBrandEditor({ year, brands: plans.find(plan => plan.fiscal_year === Number(year))?.brands ?? [] })
@@ -167,8 +177,12 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
     } catch (error) { setError(errorMessage(error)) } finally { setBusy(false) }
   }
   return <section className="section-band annual-yield-section">
-      <div className="section-title"><div><h2>産年別検査実績・収穫見込み</h2><span>全期間 / 60kg＝1俵 / 単位は俵</span></div><div className="button-row"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => editBrands(currentYear())}>銘柄を登録</button><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(currentYear())}>圃場面積を設定</button></div></div>
+      <div className="section-title"><div><h2>産年別検査実績・収穫見込み</h2><span>全期間 / 60kg＝1俵 / 単位は俵</span></div><div className="button-row"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => editBrands(String(years[0] ?? currentYear()))}>銘柄を登録</button><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={startAreaEditor}>圃場面積を設定</button></div></div>
     {error && <p className="inline-error" role="alert">{error}</p>}
+    {areas.filter(area => !area.brand).map(area => <div className="button-row" key={area.fiscal_year}>
+      <span>{formatCropYear(area.fiscal_year)}　未割当面積 {Number(area.area_a).toLocaleString('ja-JP')} a</span>
+      <button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(String(area.fiscal_year), '', true)}>銘柄に割り当て</button>
+    </div>)}
     {brandEditor && <form className="annual-yield-form annual-brand-form" onSubmit={saveBrands}>
       <label>産年<JapaneseFiscalYearInput value={brandEditor.year} onChange={editBrands} disabled={busy} required /></label>
       <fieldset className="annual-brand-options">
@@ -190,7 +204,7 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
       <button className="primary-button" type="submit" disabled={busy}>圃場面積を保存</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setEditor(null)}>面積設定を取消</button>
     </form>}
     <div className="annual-yield-table-wrap"><table className="annual-yield-table">
-      <thead><tr><th>地域</th><th>標準単収（kg/10a）</th><th>産年</th><th>銘柄</th><th>圃場面積（a）</th>{HISTORY_GRADES.map(grade => <th key={grade}>{grade}</th>)}<th>合計（俵）</th><th>収穫見込み（俵）</th></tr></thead>
+      <thead><tr><th>地域</th><th>産年</th><th>標準単収（kg/10a）</th><th>銘柄</th><th>圃場面積（a）</th>{HISTORY_GRADES.map(grade => <th key={grade}>{grade}</th>)}<th>合計（俵）</th><th>収穫見込み（俵）</th></tr></thead>
       <tbody>{years.flatMap(year => {
         const brands = [...(history.get(year)?.values() ?? [])].sort((a, b) => a.brand.localeCompare(b.brand, 'ja'))
         const standard = standards.find(row => row.fiscal_year === year)
@@ -203,10 +217,10 @@ function AuthorizationAnnualYield({ authorization, workerId, flexcons, bags }: {
           const expected = expectedHarvestBales(area, standard)
           return <tr key={`${year}:${row?.brand ?? ''}`} className={index === 0 ? 'annual-yield-year-start' : undefined}>
           <td>{YIELD_REGIONS.find(item => item.key === region)?.label ?? '未設定'}</td>
+          {index === 0 && <td rowSpan={count}>{formatCropYear(year)}</td>}
           <td className="numeric-cell">{region ? standard?.[region] ?? '—' : '—'}</td>
-          {index === 0 && <td rowSpan={count}>{formatCropYear(year)}<br /><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => editBrands(String(year))}>銘柄設定</button></td>}
           <td>{row?.brand ?? (legacy ? '銘柄未割当（年合計）' : '—')}</td>
-          <td className="numeric-cell"><button className="secondary-button" type="button" disabled={!loaded || busy} onClick={() => edit(String(year), row?.brand === '銘柄未設定' ? '' : row?.brand ?? '', !row && Boolean(legacy))}>{area ? Number(area.area_a).toLocaleString() : !row && legacy ? `${Number(legacy.area_a).toLocaleString()}（割当）` : '設定'}</button></td>
+          <td className="numeric-cell annual-field-area">{area ? Number(area.area_a).toLocaleString('ja-JP', { maximumFractionDigits: 2 }) : !row && legacy ? Number(legacy.area_a).toLocaleString('ja-JP', { maximumFractionDigits: 2 }) : '—'}</td>
           {HISTORY_GRADES.map(grade => <td className="numeric-cell" key={grade}>{row ? formatBales(row.quantities[grade] / 60) : '—'}</td>)}
           <td className="numeric-cell">{row ? formatBales(row.total / 60) : '—'}</td>
           <td className="numeric-cell">{expected == null ? '—' : formatBales(expected)}</td>
