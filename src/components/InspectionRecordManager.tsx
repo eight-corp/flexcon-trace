@@ -707,12 +707,17 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     return [...new Set([...masterGrades, ...usedGrades, ...filteredGrades])]
   }, [periodFlexcons, inspectionOptions, periodPaperBags, aggregateFilters])
   const aggregateColumns: Array<{ key: InspectionAggregateColumn; label: string; numeric?: boolean }> = [
-    { key: 'fiscalYear', label: '産年' }, { key: 'origin', label: '産地' }, { key: 'brand', label: '銘柄' },
+    { key: 'brand', label: '銘柄' },
+    { key: 'totalQuantity', label: '総合計', numeric: true },
     ...inspectionAggregateGrades.map(grade => ({ key: `grade:${grade}` as const, label: grade, numeric: true })),
     { key: 'inspectedQuantity', label: '検査済み合計', numeric: true }, { key: 'uninspectedQuantity', label: '未検査数量', numeric: true },
-    { key: 'totalQuantity', label: '総合計', numeric: true },
   ]
   const displayedProgressRows = useMemo(() => inspectionProgressRows.filter(row => matchesInspectionAggregateFilters(row, aggregateFilters, calendarMode)), [inspectionProgressRows, aggregateFilters, calendarMode])
+  const aggregateSections = [...new Set(inspectionProgressRows.map(row => row.origin))].sort(compareAggregateOrigins).flatMap(origin =>
+    [...new Set(inspectionProgressRows.filter(row => row.origin === origin).map(row => row.fiscalYear))]
+      .sort((left, right) => right - left).map(fiscalYear => ({ origin, fiscalYear: fiscalYear as number | null })),
+  )
+  if (aggregateSections.length === 0) aggregateSections.push({ origin: '産地未登録', fiscalYear: reportingYear === null ? null : reportingYear - 2018 })
   const inspectionProgressTotals = useMemo(() => displayedProgressRows.reduce((totals, row) => ({
     inspected: totals.inspected + row.inspectedQuantity,
     uninspected: totals.uninspected + row.uninspectedQuantity,
@@ -1246,8 +1251,9 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     return documentPrintStatus?.counts ? documentPrintStatus.counts[kind] ?? 0 : undefined
   }
 
-  const renderInspectionAggregate = (origin: string) => {
-    const rows = displayedProgressRows.filter(row => row.origin === origin)
+  const renderInspectionAggregate = (origin: string, fiscalYear: number | null) => {
+    const rows = displayedProgressRows.filter(row => row.origin === origin && row.fiscalYear === fiscalYear)
+    const heading = fiscalYear === null ? origin : `${displayCropYear(fiscalYear)}　${origin}`
     const pairs = new Map<string, InspectionProgressRow[]>()
     for (const row of rows) {
       const key = JSON.stringify([row.fiscalYear, row.brand])
@@ -1263,30 +1269,30 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     const renderTotalRow = (label: string, targetRows: InspectionProgressRow[]) => {
       const inspected = targetRows.reduce((sum, row) => sum + row.inspectedQuantity, 0)
       const uninspected = targetRows.reduce((sum, row) => sum + row.uninspectedQuantity, 0)
-      return <tr><th scope="row" colSpan={4}>{label}</th>
+      return <tr><th scope="row" colSpan={2}>{label}</th>
+        <td className="inspection-progress-total numeric-cell">{formatQuantity(inspected + uninspected)}</td>
         {inspectionAggregateGrades.map(grade => <td className="numeric-cell" key={grade}>{formatQuantity(targetRows.reduce((sum, row) => sum + (row.inspectedByGrade[grade] ?? 0), 0))}</td>)}
         <td className="numeric-cell">{formatQuantity(inspected)}</td>
         <td className="numeric-cell">{formatQuantity(uninspected)}</td>
-        <td className="inspection-progress-total numeric-cell">{formatQuantity(inspected + uninspected)}</td>
       </tr>
     }
-    const renderHeader = (column: typeof aggregateColumns[number]) => <th key={column.key} className={column.numeric ? 'numeric-cell' : undefined}><div className="shipment-column-heading inspection-aggregate-column-heading"><span>{column.label}</span><TableColumnFilter label={column.label} values={[...new Set(inspectionProgressRows.map(row => inspectionAggregateDisplayValue(row, column.key, calendarMode)))].sort((left, right) => left.localeCompare(right, 'ja', { numeric: true }))} selectedValues={aggregateFilters.columnFilters[column.key]} onChange={values => changeAggregateColumnFilter(column.key, values)} textValue={aggregateFilters.textFilters[column.key] ?? ''} onTextChange={value => changeAggregateTextFilter(column.key, value)} openRight={column.key === 'fiscalYear' || column.key === 'origin'} /></div></th>
-    return <section key={origin} className="inspection-aggregate-prefecture" aria-label={`${origin}の集計`}>
-      <div className="section-title"><h3>{origin}</h3><div className="inspection-progress-totals"><span>検査済み <strong>{totals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{totals.uninspected.toLocaleString()}kg</strong></span></div></div>
+    const renderHeader = (column: typeof aggregateColumns[number]) => <th key={column.key} className={column.numeric ? 'numeric-cell' : undefined}><div className="shipment-column-heading inspection-aggregate-column-heading"><span>{column.label}</span><TableColumnFilter label={column.label} values={[...new Set(inspectionProgressRows.map(row => inspectionAggregateDisplayValue(row, column.key, calendarMode)))].sort((left, right) => left.localeCompare(right, 'ja', { numeric: true }))} selectedValues={aggregateFilters.columnFilters[column.key]} onChange={values => changeAggregateColumnFilter(column.key, values)} textValue={aggregateFilters.textFilters[column.key] ?? ''} onTextChange={value => changeAggregateTextFilter(column.key, value)} openRight={column.key === 'brand'} /></div></th>
+    return <section className="inspection-aggregate-prefecture" aria-label={`${heading}の集計`}>
+      <div className="section-title"><h3>{heading}</h3><div className="inspection-progress-totals"><span>検査済み <strong>{totals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{totals.uninspected.toLocaleString()}kg</strong></span></div></div>
       <div className="inspection-progress-table-wrap"><table className="inspection-progress-table">
-        <thead><tr>{aggregateColumns.slice(0, 3).map(renderHeader)}<th>種別</th>{aggregateColumns.slice(3).map(renderHeader)}</tr></thead>
+        <thead><tr>{aggregateColumns.slice(0, 1).map(renderHeader)}<th>種別</th>{aggregateColumns.slice(1).map(renderHeader)}</tr></thead>
         <tbody>{[...pairs.entries()].flatMap(([key, pair]) => {
           const base = pair[0]
           return (['flexcon', 'paper'] as const).map((kind, index) => {
             const row = pair.find(item => item.kind === kind)
             const excluded = !row && inspectionProgressRows.some(item => item.origin === origin && item.fiscalYear === base.fiscalYear && item.brand === base.brand && item.kind === kind)
             return <tr key={`${key}:${kind}`} data-kind={kind} className={index === 0 ? 'inspection-aggregate-pair-start' : 'inspection-aggregate-pair-end'}>
-              {index === 0 && <><td rowSpan={2}>{displayCropYear(base.fiscalYear)}</td><td rowSpan={2}>{origin}</td><td rowSpan={2}>{base.brand}</td></>}
+              {index === 0 && <td rowSpan={2}>{base.brand}</td>}
               <td>{kind === 'flexcon' ? 'フレコン' : '紙袋'}</td>
+              <td className="inspection-progress-total numeric-cell">{excluded ? '—' : formatQuantity((row?.inspectedQuantity ?? 0) + (row?.uninspectedQuantity ?? 0))}</td>
               {inspectionAggregateGrades.map(grade => <td className="inspection-progress-grade numeric-cell" key={grade}>{row?.inspectedByGrade[grade] ? `${row.inspectedByGrade[grade].toLocaleString()}kg` : ''}</td>)}
               <td className="inspection-progress-inspected numeric-cell">{excluded ? '—' : `${(row?.inspectedQuantity ?? 0).toLocaleString()}kg`}</td>
               <td className="inspection-progress-uninspected numeric-cell">{excluded ? '—' : `${(row?.uninspectedQuantity ?? 0).toLocaleString()}kg`}</td>
-              <td className="inspection-progress-total numeric-cell">{excluded ? '—' : formatQuantity((row?.inspectedQuantity ?? 0) + (row?.uninspectedQuantity ?? 0))}</td>
             </tr>
           })
         })}
@@ -1298,10 +1304,11 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       </table></div>
     </section>
   }
-  const renderInspectionReasonAggregate = (origin: string) => {
+  const renderInspectionReasonAggregate = (origin: string, fiscalYear: number | null) => {
+    const heading = fiscalYear === null ? origin : `${displayCropYear(fiscalYear)}　${origin}`
     const groupedReasons = new Map<string, ReasonQuantities>()
     const totals: ReasonQuantities = {}
-    for (const row of displayedProgressRows.filter(row => row.origin === origin)) {
+    for (const row of displayedProgressRows.filter(row => row.origin === origin && row.fiscalYear === fiscalYear)) {
       for (const [reason, quantities] of row.quantitiesByReason) {
         const sums = groupedReasons.get(reason) ?? {}
         for (const grade of REASON_AGGREGATE_GRADES) {
@@ -1314,16 +1321,17 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     }
     const reasons = [...new Set(['', ...reasonOptions.map(option => option.name.trim()), ...groupedReasons.keys()])]
     const reasonTotal = (reason: string) => REASON_AGGREGATE_GRADES.reduce((sum, grade) => sum + (groupedReasons.get(reason)?.[grade] ?? 0), 0)
-    return <section key={origin} className="inspection-aggregate-prefecture inspection-reason-aggregate" aria-label={`${origin}の等級・理由別集計`}>
-      <div className="section-title"><h3>{origin}　等級・理由別数量</h3></div>
+    return <section className="inspection-aggregate-prefecture inspection-reason-aggregate" aria-label={`${heading}の等級・理由別集計`}>
+      <div className="section-title"><h3>{heading}　等級・理由別数量</h3></div>
       <div className="inspection-progress-table-wrap"><table className="inspection-progress-table">
-        <thead><tr><th>等級</th>{reasons.map(reason => <th key={reason}>{reason || '理由なし'}</th>)}<th>合計</th></tr></thead>
+        <thead><tr><th>等級</th><th>合計</th>{reasons.map(reason => <th key={reason}>{reason || '理由なし'}</th>)}</tr></thead>
         <tbody>{REASON_AGGREGATE_GRADES.map(grade => <tr key={grade}><td>{grade}</td>
-          {reasons.map(reason => <td className="numeric-cell" key={reason}>{(groupedReasons.get(reason)?.[grade] ?? 0).toLocaleString()}kg</td>)}
           <td className="inspection-progress-total numeric-cell">{(totals[grade] ?? 0).toLocaleString()}kg</td>
+          {reasons.map(reason => <td className="numeric-cell" key={reason}>{(groupedReasons.get(reason)?.[grade] ?? 0).toLocaleString()}kg</td>)}
         </tr>)}</tbody>
-        <tfoot><tr><th scope="row">合計</th>{reasons.map(reason => <td className="numeric-cell" key={reason}>{reasonTotal(reason).toLocaleString()}kg</td>)}
+        <tfoot><tr><th scope="row">合計</th>
           <td className="inspection-progress-total numeric-cell">{REASON_AGGREGATE_GRADES.reduce((sum, grade) => sum + (totals[grade] ?? 0), 0).toLocaleString()}kg</td>
+          {reasons.map(reason => <td className="numeric-cell" key={reason}>{reasonTotal(reason).toLocaleString()}kg</td>)}
         </tr></tfoot>
       </table></div>
     </section>
@@ -1454,8 +1462,13 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
           <div className="inspection-progress-totals"><span>検査済み <strong>{inspectionProgressTotals.inspected.toLocaleString()}kg</strong></span><span>未検査 <strong>{inspectionProgressTotals.uninspected.toLocaleString()}kg</strong></span></div>
         </div>
         {invalidInspectionPeriod && <div className="inline-error" role="alert">{monthPeriod ? '開始月は終了月以前にしてください。' : '開始日は終了日以前にしてください。'}</div>}
-        {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort(compareAggregateOrigins) : ['産地未登録']).map(renderInspectionAggregate)}
-        {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort(compareAggregateOrigins) : ['産地未登録']).map(renderInspectionReasonAggregate)}
+        <div className="inspection-aggregate-scope-filters" aria-label="産年・産地の絞り込み">
+          {([{ key: 'fiscalYear', label: '産年' }, { key: 'origin', label: '産地' }] as const).map(({ key, label }) => <div key={key} className="shipment-column-heading inspection-aggregate-column-heading"><span>{label}</span><TableColumnFilter label={label} values={[...new Set(inspectionProgressRows.map(row => inspectionAggregateDisplayValue(row, key, calendarMode)))].sort((left, right) => left.localeCompare(right, 'ja', { numeric: true }))} selectedValues={aggregateFilters.columnFilters[key]} onChange={values => changeAggregateColumnFilter(key, values)} textValue={aggregateFilters.textFilters[key] ?? ''} onTextChange={value => changeAggregateTextFilter(key, value)} openRight /></div>)}
+        </div>
+        {aggregateSections.map(({ origin, fiscalYear }) => <div className="inspection-aggregate-pair" key={JSON.stringify([origin, fiscalYear])}>
+          {renderInspectionAggregate(origin, fiscalYear)}
+          {renderInspectionReasonAggregate(origin, fiscalYear)}
+        </div>)}
       </section>}
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
         <thead><tr>{SUMMARY_COLUMNS.map((column) => <InspectionSummaryColumnHeader key={column.key} column={column} sort={summarySort} values={summaryFilterValues[column.key]} selectedValues={summaryColumnFilters[column.key]} textValue={summaryTextFilters[column.key] ?? ''} onSort={changeSummarySort} onFilterChange={changeSummaryColumnFilter} onTextChange={changeSummaryTextFilter} />)}{!readOnly && <th className="inspection-summary-actions-heading">操作</th>}</tr></thead>

@@ -51,7 +51,7 @@ try {
           return el.scrollHeight <= el.clientHeight + 1 && lastRow.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1
         }), true)
       }
-      const region = page.getByRole('region', { name: '青森県の集計', exact: true })
+      const region = page.getByRole('region', { name: /青森県の集計$/ })
       const tableWrap = region.locator('.inspection-progress-table-wrap')
       await assertFullHeight(tableWrap, 60)
       assert.equal(await page.locator('.inspection-record-detail-list').count(), 0)

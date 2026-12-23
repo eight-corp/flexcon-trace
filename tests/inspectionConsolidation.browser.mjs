@@ -668,7 +668,7 @@ try {
       assert.deepEqual(await progressTotals(), ['2,390kg', '0kg'])
       assert.deepEqual(await kindTotals(flexconProgress), ['2,090kg', '0kg'])
       assert.deepEqual(await kindTotals(paperProgress), ['300kg', '0kg'])
-      const gradeColumn = (await progress.locator('.inspection-progress-table').first().locator('thead th').allTextContents()).indexOf('1等') - 4
+      const gradeColumn = (await progress.locator('.inspection-progress-table').first().locator('thead th').allTextContents()).indexOf('1等') - 3
       assert.equal(await flexconProgress.first().locator('.inspection-progress-grade').nth(gradeColumn).innerText(), '2,090kg')
       assert.equal(await paperProgress.first().locator('.inspection-progress-grade').nth(gradeColumn).innerText(), '300kg')
       assert.equal(await progress.locator('.inspection-record-detail-list').count(), 0)

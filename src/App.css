@@ -1177,6 +1177,8 @@
 .inspection-progress-totals span:last-child strong, .inspection-progress-uninspected { color: #a44134; }
 .inspection-aggregate-prefecture { min-width: 0; margin-top: 16px; }
 .inspection-aggregate-prefecture h3 { margin: 0; font-size: 15px; }
+.inspection-aggregate-scope-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+.inspection-aggregate-pair + .inspection-aggregate-pair { margin-top: 24px; padding-top: 8px; border-top: 1px solid var(--line); }
 .inspection-progress-table .inspection-aggregate-pair-end { background: #f7f9f7; }
 .inspection-progress-table .inspection-aggregate-pair-start:not(:first-child) td { border-top: 1px solid #98a69a; }
 .inspection-progress-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
