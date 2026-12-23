@@ -1,5 +1,4 @@
 export type InspectionPeriod = {
-  basis: 'inspection' | 'purchase'
   unit?: 'day' | 'month'
   start: string
   end: string
@@ -35,6 +34,6 @@ export function matchesInspectionPeriod(
 ) {
   if (!period.start && !period.end) return true
   if (period.start && period.end && period.start > period.end) return false
-  const date = (period.basis === 'inspection' ? record.inspection_date : record.purchase_date)?.slice(0, period.unit === 'month' ? 7 : 10)
+  const date = record.inspection_date?.slice(0, period.unit === 'month' ? 7 : 10)
   return Boolean(date && (!period.start || date >= period.start) && (!period.end || date <= period.end))
 }

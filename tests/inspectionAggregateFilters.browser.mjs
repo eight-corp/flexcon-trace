@@ -32,6 +32,8 @@ const records = {
     { id: 'brand-c', option_type: 'brand_iwate', name: 'ひとめぼれ', active: true },
     { id: 'inspector', option_type: 'inspector', name: 'Tester', active: true },
     { id: 'place', option_type: 'location', name: 'Test Place', active: true },
+    { id: 'reason-shape', option_type: 'grade_reason', name: '形質', active: true },
+    { id: 'reason-perfect', option_type: 'grade_reason', name: '整粒', active: true },
   ],
 }
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -89,8 +91,14 @@ try {
       assert.deepEqual(await paper.locator('tfoot tr').nth(0).locator('td').allTextContents(), ['0kg', '560kg', '0kg', '560kg', '0kg', '560kg'])
       assert.deepEqual(await paper.locator('tfoot tr').nth(1).locator('td').allTextContents(), ['0kg', '560kg', '0kg', '560kg', '0kg', '560kg'])
       assert.deepEqual(await flexcon.locator('tbody .inspection-progress-total').allTextContents(), ['2,050kg', '300kg', '1,020kg', '150kg'])
-      assert.deepEqual(await page.locator('.inspection-aggregate-prefecture h3').allTextContents(), ['岩手県', '青森県'])
+      assert.deepEqual(await page.locator('.inspection-aggregate-prefecture:not(.inspection-reason-aggregate) h3').allTextContents(), ['岩手県', '青森県'])
       assert.deepEqual(await flexcon.locator('tbody tr[data-kind="flexcon"] td:nth-child(3)').allTextContents(), ['飼料用玄米', 'まっしぐら'])
+      const aomoriReasons = page.getByRole('region', { name: '青森県の等級・理由別集計' })
+      const iwateReasons = page.getByRole('region', { name: '岩手県の等級・理由別集計' })
+      assert.deepEqual(await iwateReasons.locator('thead th').allTextContents(), ['等級', '理由なし', '形質', '整粒', '合計'])
+      assert.deepEqual(await iwateReasons.locator('tbody tr td:first-child').allTextContents(), ['1等', '2等', '3等', '等外', '規格外'])
+      assert.deepEqual(await iwateReasons.locator('tbody tr').nth(1).locator('td').allTextContents(), ['2等', '0kg', '0kg', '560kg', '560kg'])
+      assert.deepEqual(await aomoriReasons.locator('tbody tr').first().locator('td').allTextContents(), ['1等', '1,020kg', '0kg', '0kg', '1,020kg'])
       const unit = page.getByRole('combobox', { name: '期間の指定単位' })
       await unit.selectOption('month')
       const startMonth = page.getByRole('combobox', { name: '期間の開始月' })
@@ -98,6 +106,7 @@ try {
       await startMonth.selectOption('2026-09')
       await endMonth.selectOption('2026-09')
       await waitTotals([0, 0])
+      assert.equal(await page.getByRole('region', { name: '産地未登録の等級・理由別集計' }).locator('tfoot .inspection-progress-total').innerText(), '0kg')
       await endMonth.selectOption('2026-10')
       await waitTotals([3880, 200])
       await startMonth.selectOption('2026-10')
@@ -115,6 +124,7 @@ try {
       await waitTotals([2880, 200])
       await search(flexcon, '銘柄', '飼料用')
       await waitTotals([1300, 50])
+      assert.equal(await aomoriReasons.locator('tfoot .inspection-progress-total').innerText(), '0kg')
       assert.deepEqual(await flexcon.locator('tfoot tr').nth(0).locator('td').allTextContents(), ['0kg', '0kg', '1,300kg', '1,300kg', '50kg', '1,350kg'])
       assert.deepEqual(await flexcon.locator('tfoot tr').nth(1).locator('td').allTextContents(), ['0kg', '0kg', '0kg', '0kg', '0kg', '0kg'])
       assert.deepEqual(await paper.locator('tfoot .inspection-progress-total').allTextContents(), ['0kg', '0kg'])

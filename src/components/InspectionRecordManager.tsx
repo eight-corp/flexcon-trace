@@ -158,6 +158,10 @@ const DEFAULT_BRANDED_RICE_WEIGHT = 1020
 const DEFAULT_FEED_RICE_WEIGHT = 1000
 const INLINE_DETAIL_SAVE_DELAY_MS = 2_000
 const AUTHORIZATION_NO_COLLATOR = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
+const REASON_AGGREGATE_GRADES = ['1等', '2等', '3等', '等外', '規格外'] as const
+type ReasonAggregateGrade = typeof REASON_AGGREGATE_GRADES[number]
+type ReasonQuantities = Partial<Record<ReasonAggregateGrade, number>>
+type InspectionProgressWithReasons = InspectionProgressRow & { quantitiesByReason: Map<string, ReasonQuantities> }
 
 function currentFiscalYear() { return new Date().getFullYear() - 2018 }
 function westernYear(fiscalYear: number) { return fiscalYear >= 2000 ? fiscalYear : fiscalYear + 2018 }
@@ -279,7 +283,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const inspectionPeriod = summaryState.period
   const monthPeriod = inspectionPeriod.unit === 'month'
   const monthOptions = useMemo(() => {
-    const dates = [...flexcons, ...paperBags].map(item => inspectionPeriod.basis === 'inspection' ? item.inspection_date : item.purchase_date).filter((date): date is string => Boolean(date)).sort()
+    const dates = [...flexcons, ...paperBags].map(item => item.inspection_date).filter((date): date is string => Boolean(date)).sort()
     const start = reportingPeriod.start || dates[0] || today()
     const end = reportingPeriod.end || dates[dates.length - 1] || today()
     const months = inspectionMonthOptions(start, end)
@@ -646,7 +650,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   )
   const inspectionProgressRows = useMemo(() => {
     const authorizationById = new Map(authorizations.map((authorization) => [authorization.id, authorization]))
-    const grouped = new Map<string, InspectionProgressRow>()
+    const grouped = new Map<string, InspectionProgressWithReasons>()
     const addRecord = (item: FlexconInspection | PaperBagInspection, quantity: number, kind: InspectionProgressRow['kind']) => {
       const authorization = authorizationById.get(item.authorization_id)
       const origin = formatPrefectureName(authorization?.prefecture) || '産地未登録'
@@ -658,6 +662,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         origin,
         brand,
         inspectedByGrade: {},
+        quantitiesByReason: new Map<string, ReasonQuantities>(),
         inspectedQuantity: 0,
         uninspectedQuantity: 0,
       }
@@ -665,6 +670,13 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         const grade = selectedInspectionGrade(item.grade)
         row.inspectedQuantity += quantity
         if (grade) row.inspectedByGrade[grade] = (row.inspectedByGrade[grade] ?? 0) + quantity
+        const reasonGrade = REASON_AGGREGATE_GRADES.find(value => value === grade)
+        if (reasonGrade) {
+          const reason = item.reason?.trim() || ''
+          const quantities = row.quantitiesByReason.get(reason) ?? {}
+          quantities[reasonGrade] = (quantities[reasonGrade] ?? 0) + quantity
+          row.quantitiesByReason.set(reason, quantities)
+        }
       } else {
         row.uninspectedQuantity += quantity
       }
@@ -1286,6 +1298,36 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       </table></div>
     </section>
   }
+  const renderInspectionReasonAggregate = (origin: string) => {
+    const groupedReasons = new Map<string, ReasonQuantities>()
+    const totals: ReasonQuantities = {}
+    for (const row of displayedProgressRows.filter(row => row.origin === origin)) {
+      for (const [reason, quantities] of row.quantitiesByReason) {
+        const sums = groupedReasons.get(reason) ?? {}
+        for (const grade of REASON_AGGREGATE_GRADES) {
+          const quantity = quantities[grade] ?? 0
+          sums[grade] = (sums[grade] ?? 0) + quantity
+          totals[grade] = (totals[grade] ?? 0) + quantity
+        }
+        groupedReasons.set(reason, sums)
+      }
+    }
+    const reasons = [...new Set(['', ...reasonOptions.map(option => option.name.trim()), ...groupedReasons.keys()])]
+    const reasonTotal = (reason: string) => REASON_AGGREGATE_GRADES.reduce((sum, grade) => sum + (groupedReasons.get(reason)?.[grade] ?? 0), 0)
+    return <section key={origin} className="inspection-aggregate-prefecture inspection-reason-aggregate" aria-label={`${origin}の等級・理由別集計`}>
+      <div className="section-title"><h3>{origin}　等級・理由別数量</h3></div>
+      <div className="inspection-progress-table-wrap"><table className="inspection-progress-table">
+        <thead><tr><th>等級</th>{reasons.map(reason => <th key={reason}>{reason || '理由なし'}</th>)}<th>合計</th></tr></thead>
+        <tbody>{REASON_AGGREGATE_GRADES.map(grade => <tr key={grade}><td>{grade}</td>
+          {reasons.map(reason => <td className="numeric-cell" key={reason}>{(groupedReasons.get(reason)?.[grade] ?? 0).toLocaleString()}kg</td>)}
+          <td className="inspection-progress-total numeric-cell">{(totals[grade] ?? 0).toLocaleString()}kg</td>
+        </tr>)}</tbody>
+        <tfoot><tr><th scope="row">合計</th>{reasons.map(reason => <td className="numeric-cell" key={reason}>{reasonTotal(reason).toLocaleString()}kg</td>)}
+          <td className="inspection-progress-total numeric-cell">{REASON_AGGREGATE_GRADES.reduce((sum, grade) => sum + (totals[grade] ?? 0), 0).toLocaleString()}kg</td>
+        </tr></tfoot>
+      </table></div>
+    </section>
+  }
   const openDetailAddition = (kind: DetailAdditionKind) => {
     if (!selectedRegistration || !selectedAuthorization) return
     const base = [...selectedStandardFlexcons, ...selectedBulkFlexcons, ...selectedPaperBags][0]
@@ -1398,7 +1440,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         <div className="section-title">
           <div><h2>検査数量</h2><span>産年・産地・銘柄別</span></div>
           <div className="inspection-progress-period">
-            <label>基準<select aria-label="期間の基準日" value={inspectionPeriod.basis} onChange={(event) => changeInspectionPeriod({ basis: event.target.value as InspectionPeriod['basis'] })}><option value="inspection">検査日</option><option value="purchase">仕入日</option></select></label>
+            <span>検査日</span>
             <label>単位<select aria-label="期間の指定単位" value={monthPeriod ? 'month' : 'day'} onChange={(event) => onSummaryStateChange(current => ({ ...current, period: changeInspectionPeriodUnit(current.period, event.target.value as 'day' | 'month') }))}><option value="day">日単位</option><option value="month">月単位</option></select></label>
             {monthPeriod ? <>
               <label>開始月<select className="inspection-month-select" aria-label="期間の開始月" value={inspectionPeriod.start} onChange={event => changeInspectionPeriod({ start: event.target.value })}><option value="">指定なし</option>{monthOptions.map(month => <option key={month} value={month}>{formatDisplayDate(`${month}-01`, calendarMode).replace(/1日$/, '')}</option>)}</select></label>
@@ -1413,6 +1455,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
         </div>
         {invalidInspectionPeriod && <div className="inline-error" role="alert">{monthPeriod ? '開始月は終了月以前にしてください。' : '開始日は終了日以前にしてください。'}</div>}
         {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort(compareAggregateOrigins) : ['産地未登録']).map(renderInspectionAggregate)}
+        {(inspectionProgressRows.length ? [...new Set(inspectionProgressRows.map(row => row.origin))].sort(compareAggregateOrigins) : ['産地未登録']).map(renderInspectionReasonAggregate)}
       </section>}
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
         <thead><tr>{SUMMARY_COLUMNS.map((column) => <InspectionSummaryColumnHeader key={column.key} column={column} sort={summarySort} values={summaryFilterValues[column.key]} selectedValues={summaryColumnFilters[column.key]} textValue={summaryTextFilters[column.key] ?? ''} onSort={changeSummarySort} onFilterChange={changeSummaryColumnFilter} onTextChange={changeSummaryTextFilter} />)}{!readOnly && <th className="inspection-summary-actions-heading">操作</th>}</tr></thead>
