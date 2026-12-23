@@ -100,7 +100,7 @@ try {
       assert.deepEqual(await iwateReasons.locator('tbody tr').nth(1).locator('td').allTextContents(), ['2等', '0kg', '0kg', '560kg', '560kg'])
       assert.deepEqual(await aomoriReasons.locator('tbody tr').first().locator('td').allTextContents(), ['1等', '1,020kg', '0kg', '0kg', '1,020kg'])
       const unit = page.getByRole('combobox', { name: '期間の指定単位' })
-      await unit.selectOption('month')
+      assert.equal(await unit.inputValue(), 'month')
       const startMonth = page.getByRole('combobox', { name: '期間の開始月' })
       const endMonth = page.getByRole('combobox', { name: '期間の終了月' })
       await startMonth.selectOption('2026-09')

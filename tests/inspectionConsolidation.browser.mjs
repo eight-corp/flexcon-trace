@@ -598,6 +598,7 @@ try {
       await reloadList()
       await page.getByRole('tab', { name: '集計' }).click()
       const progress = page.locator('.inspection-progress-section')
+      await progress.getByRole('combobox', { name: '期間の指定単位' }).selectOption('day')
       const startDate = progress.getByRole('textbox', { name: '期間の開始日', exact: true })
       const endDate = progress.getByRole('textbox', { name: '期間の終了日', exact: true })
       const flexconProgress = progress.locator('.inspection-progress-table tbody tr[data-kind="flexcon"]')
