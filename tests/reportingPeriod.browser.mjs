@@ -140,7 +140,7 @@ try {
       }
       if (process.env.QA_ARTIFACTS) await page.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `reporting-period-${width}.png`) })
       await page.goto('https://reporting.test/?app=statements')
-      await page.getByRole('navigation', { name: 'メインメニュー' }).waitFor()
+      await page.locator('.purchase-statement-page').waitFor()
       assert.equal(await page.getByRole('region', { name: '共通の表示期間' }).count(), 0)
       assert.deepEqual(errors, [])
       console.log(`PASS ${width}px: shared annual/custom/all periods, persistence, inspection fallback, complete details, inventory basis, shipment timezone and pagination`)

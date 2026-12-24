@@ -676,6 +676,7 @@ try {
         await progress.scrollIntoViewIfNeeded()
         await page.screenshot({ path: path.join(process.env.QA_ARTIFACTS, `inspection-separated-aggregates-${width}.png`) })
       }
+      await progress.getByRole('combobox', { name: '期間の指定単位' }).selectOption('day')
       await startDate.fill('令和8年10月2日')
       await startDate.press('Tab')
       await endDate.fill('令和8年10月2日')
