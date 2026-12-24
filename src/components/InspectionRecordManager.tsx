@@ -291,6 +291,13 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     return [...new Set(months)].sort()
   }, [flexcons, paperBags, reportingPeriod, inspectionPeriod, monthPeriod])
   const invalidInspectionPeriod = Boolean(inspectionPeriod.start && inspectionPeriod.end && inspectionPeriod.start > inspectionPeriod.end)
+  const dailyPeriod = changeInspectionPeriodUnit(inspectionPeriod, 'day')
+  const aggregateStart = [reportingPeriod.start, dailyPeriod.start].sort().at(-1) ?? ''
+  const aggregateEnd = [reportingPeriod.end, dailyPeriod.end].filter(Boolean).sort()[0] ?? ''
+  const aggregatePeriodLabel = invalidInspectionPeriod ? '期間指定を確認してください'
+    : aggregateStart && aggregateEnd && aggregateStart > aggregateEnd ? '表示期間と重なる集計期間がありません'
+    : aggregateStart || aggregateEnd ? `${aggregateStart ? displayDate(aggregateStart) : '指定なし'} ～ ${aggregateEnd ? displayDate(aggregateEnd) : '指定なし'}`
+    : '全期間'
   const changeInspectionPeriod = (values: Partial<InspectionPeriod>) => onSummaryStateChange((current) => ({ ...current, period: { ...current.period, ...values } }))
   const setSummaryView = (view: InspectionSummaryState['view']) => onSummaryStateChange((current) => ({ ...current, view }))
   const summaryWrapRef = useRef<HTMLDivElement>(null)
@@ -1445,6 +1452,9 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       </form>}
       </>}
       {summaryView === 'aggregate' && <section className="inspection-progress-section inspection-summary-aggregate section-band">
+        <p className="inspection-aggregate-period-display" aria-live="polite">
+          <span>集計期間</span><strong>{aggregatePeriodLabel}</strong>
+        </p>
         <div className="section-title">
           <div><h2>検査数量</h2><span>産年・産地・銘柄別</span></div>
           <div className="inspection-progress-period">

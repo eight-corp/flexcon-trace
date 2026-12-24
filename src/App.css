@@ -1159,6 +1159,9 @@
 .inspection-summary-actions { width: 54px; padding: 2px 6px !important; text-align: center !important; }
 .inspection-summary-actions .icon-button { width: 32px; height: 32px; margin: 0 auto; }
 .inspection-progress-section { flex: 0 0 auto; padding: 13px 14px; }
+.inspection-aggregate-period-display { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0 0 12px; padding: 8px 12px; background: #e9f1e9; border-radius: 6px; color: var(--green-dark); }
+.inspection-aggregate-period-display span { font-size: 14px; font-weight: 700; }
+.inspection-aggregate-period-display strong { font-size: clamp(18px, 2.3vw, 26px); line-height: 1.4; }
 .inspection-progress-section .section-title { margin-bottom: 10px; }
 .inspection-progress-section .section-title > div:first-child { display: flex; align-items: baseline; gap: 9px; }
 .inspection-progress-section .section-title h2 { font-size: 17px; }
