@@ -59,7 +59,7 @@ try {
       await page.getByRole('button', { name: '検査記録', exact: true }).click()
       const rows = page.locator('.inspection-summary-table tbody tr')
       await page.waitForFunction(() => document.querySelectorAll('.inspection-summary-table tbody tr').length === 4)
-      const selected = rows.filter({ has: page.locator('td:nth-child(2)', { hasText: /^1$/ }) }).filter({ hasText: '令和8年10月15日' }).filter({ has: page.getByRole('cell', { name: '推フレ', exact: true }) })
+      const selected = rows.filter({ has: page.locator('td:nth-child(3)', { hasText: /^1$/ }) }).filter({ hasText: '令和8年10月15日' }).filter({ has: page.getByRole('cell', { name: '推フレ', exact: true }) })
       const saved = (await db.query("select to_jsonb(t) result from flexcon_inspection_flexcons t where inspection_date='2026-10-14' or authorization_id='00000000-0000-0000-0000-000000000002' order by id")).rows
       const expected = (await db.query("select id from flexcon_inspection_flexcons where inspection_date='2026-10-15' and authorization_id='00000000-0000-0000-0000-000000000001'")).rows.map(r => r.id)
       let message = ''

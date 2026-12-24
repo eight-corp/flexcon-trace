@@ -114,6 +114,7 @@ export type InspectionRecord = {
 
 export type FlexconInspection = {
   id: string
+  input_checked: boolean
   warehouse_id: string
   settlement_no: string
   registration_id: string
@@ -143,6 +144,7 @@ export type FlexconInspection = {
 
 export type PaperBagInspection = {
   id: string
+  input_checked: boolean
   warehouse_id: string
   settlement_no: string
   registration_id: string

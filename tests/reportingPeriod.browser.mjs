@@ -74,7 +74,7 @@ try {
       await summary.getByText('年度テスト生産者', { exact: true }).first().waitFor()
       assert.equal(await summary.locator('tbody tr').count(), 3)
       assert.equal(await summary.locator('tbody tr').filter({ hasText: '未設定' }).count(), 0)
-      const undated = summary.locator('tbody tr').filter({ has: page.locator('td:nth-child(5):empty') })
+      const undated = summary.locator('tbody tr').filter({ has: page.locator('td:nth-child(6):empty') })
       assert.equal(await undated.count(), 1)
       assert.equal(await undated.getByRole('button', { name: /の行を削除$/ }).isDisabled(), true, 'A period-hidden sibling must never be deleted from a partial group')
       await page.getByRole('tab', { name: '集計', exact: true }).click()

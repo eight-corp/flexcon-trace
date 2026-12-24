@@ -1152,6 +1152,8 @@
 .inspection-summary-column-inspectedQuantity .shipment-column-sort,
 .inspection-summary-column-uninspectedQuantity .shipment-column-sort { justify-content: flex-end; text-align: right; }
 .inspection-summary-table tbody tr { cursor: pointer; }
+.inspection-summary-table .inspection-input-check-cell, .inspection-detail-table .inspection-input-check-cell { text-align: center; }
+.inspection-input-check-cell input[type='checkbox'] { width: 18px; height: 18px; margin: 0; vertical-align: middle; accent-color: var(--green-dark); }
 .inspection-summary-table tbody tr.inspection-summary-registration-start td { border-top: 1px solid #87948b; }
 .inspection-summary-table tbody tr:hover, .inspection-summary-table tbody tr:focus { background: var(--green-soft); outline: none; }
 .inspection-summary-table th:last-child, .inspection-summary-table td:last-child { border-right: 0; }

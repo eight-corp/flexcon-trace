@@ -46,7 +46,7 @@ try {
           if (resource === 'rpc/business_session') body = { ok: true, workerId: 'tester', workerName: 'Tester', permissions: { rice_shipping: 'operator' } }
           else if (resource.startsWith('rpc/')) {
             const fn = resource.slice(4), args = route.request().postDataJSON()
-            assert.ok(['flexcon_delete_inspection_summary_group', 'flexcon_get_undo_status', 'flexcon_undo_last_operation'].includes(fn))
+            assert.ok(['flexcon_delete_inspection_summary_group', 'flexcon_get_undo_status', 'flexcon_undo_last_operation', 'flexcon_set_inspection_input_check'].includes(fn))
             if (fn === 'flexcon_delete_inspection_summary_group') {
               deletes.push(args)
               args.p_flexcon_ids = `{${args.p_flexcon_ids.join(',')}}`
@@ -69,15 +69,27 @@ try {
       await page.getByRole('button', { name: '検査記録', exact: true }).click()
       const table = page.locator('.inspection-summary-table'), rows = table.locator('tbody tr')
       await page.waitForFunction(() => document.querySelectorAll('.inspection-summary-table tbody tr').length === 8)
-      const firstRows = rows.filter({ has: page.locator('td:nth-child(2)', { hasText: /^901$/ }) })
-      const groupRow = (brand, kind) => firstRows.filter({ has: page.locator('td:nth-child(5)', { hasText: '令和8年10月4日' }) }).filter({ has: page.getByRole('cell', { name: brand, exact: true }) }).filter({ has: page.getByRole('cell', { name: kind, exact: true }) })
+      const firstRows = rows.filter({ has: page.locator('td:nth-child(3)', { hasText: /^901$/ }) })
+      const groupRow = (brand, kind) => firstRows.filter({ has: page.locator('td:nth-child(6)', { hasText: '令和8年10月4日' }) }).filter({ has: page.getByRole('cell', { name: brand, exact: true }) }).filter({ has: page.getByRole('cell', { name: kind, exact: true }) })
       assert.equal(await firstRows.count(), 7)
       for (const brand of ['Rice A', 'Rice B']) for (const kind of ['推フレ', 'バラ', '紙袋']) assert.equal(await groupRow(brand, kind).count(), 1)
       const totals = await rows.evaluateAll(items => items.reduce((total, row) => {
         const value = index => Number(row.children[index].textContent.replace(/[^0-9]/g, ''))
-        return total + value(15) + value(16)
+        return total + value(16) + value(17)
       }, 0))
       assert.equal(totals, 6520)
+      assert.match(await table.locator('thead th').first().innerText(), /入力チェック/)
+      const standardGroup = groupRow('Rice A', '推フレ')
+      const status = standardGroup.locator('td').first()
+      for (const [index, checked, expected] of [[0, true, '未確認あり'], [1, true, '全行確認済み'], [0, false, '未確認あり'], [1, false, '未確認あり']]) {
+        await standardGroup.click()
+        const checks = page.locator('.inspection-target-row').getByRole('checkbox', { name: '入力チェック' })
+        await checks.nth(index).setChecked(checked)
+        await page.waitForFunction(i => !document.querySelectorAll('.inspection-target-row input[type=checkbox]')[i]?.disabled, index)
+        assert.equal(await checks.nth(index).isChecked(), checked)
+        await page.getByRole('button', { name: '検査記録へ戻る', exact: true }).click()
+        assert.equal(await status.innerText(), expected)
+      }
       for (const kind of ['推フレ', 'バラ', '紙袋']) {
         await groupRow('Rice A', kind).click()
         await page.locator('.producer-inspection-page').waitFor()
@@ -119,7 +131,7 @@ try {
         assert.equal(deletes.at(-1).p_brand, brand)
         assert.equal(deletes.at(-1).p_record_kind, { 推フレ: 'standard', バラ: 'bulk', 紙袋: 'paper' }[kind])
         assert.equal(await row.count(), 0)
-        assert.equal(await rows.filter({ has: page.locator('td:nth-child(2)', { hasText: /^902$/ }) }).count(), 1)
+        assert.equal(await rows.filter({ has: page.locator('td:nth-child(3)', { hasText: /^902$/ }) }).count(), 1)
         await undoButton.click()
         const undoDialog = page.getByRole('dialog', { name: '直前の操作を取り消す' })
         await undoDialog.getByRole('button', { name: '取り消す', exact: true }).click()

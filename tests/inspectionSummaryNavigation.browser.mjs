@@ -52,7 +52,7 @@ try {
       await page.getByRole('button', { name: '検査記録', exact: true }).click()
       const table = page.locator('.inspection-summary-table')
       const summaryRow = (date, brand, kind) => table.locator('tbody tr')
-        .filter({ has: page.locator('td:nth-child(5)', { hasText: date ? new RegExp(`^${date}$`) : /^$/ }) })
+        .filter({ has: page.locator('td:nth-child(6)', { hasText: date ? new RegExp(`^${date}$`) : /^$/ }) })
         .filter({ has: page.getByRole('cell', { name: brand, exact: true }) })
         .filter({ has: page.getByRole('cell', { name: kind, exact: true }) })
       const scenarios = [

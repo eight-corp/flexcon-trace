@@ -120,9 +120,10 @@ type InspectionRegistrationSummaryRow = {
   inspectedQuantity: number
   uninspectedQuantity: number
   inspectionStatus: '完了' | '未完了'
+  inputCheckStatus: '全行確認済み' | '未確認あり'
 }
 type SummarySortDirection = 'asc' | 'desc'
-type SummaryColumn = 'settlementNo' | 'purchaseDates' | 'inspectionDates' | 'fullName' | 'origin' | 'municipality' | 'inspectionLocations' | 'authorizationNo' | 'brands' | 'recordKind' | 'grade' | 'flexconCount' | 'paperBagCount' | 'bulkQuantity' | 'inspectedQuantity' | 'uninspectedQuantity' | 'inspectionStatus'
+type SummaryColumn = 'settlementNo' | 'purchaseDates' | 'inspectionDates' | 'fullName' | 'origin' | 'municipality' | 'inspectionLocations' | 'authorizationNo' | 'brands' | 'recordKind' | 'grade' | 'flexconCount' | 'paperBagCount' | 'bulkQuantity' | 'inspectedQuantity' | 'uninspectedQuantity' | 'inspectionStatus' | 'inputCheckStatus'
 export type InspectionSummaryState = {
   view: 'list' | 'aggregate'
   sort: { key: SummaryColumn; direction: SummarySortDirection } | null
@@ -135,6 +136,7 @@ export type InspectionSummaryState = {
 export type InspectionSummaryScroll = { top: number; left: number; pageTop: number; pageLeft: number; mainTop: number; mainLeft: number }
 
 const SUMMARY_COLUMNS: Array<{ key: SummaryColumn; label: string }> = [
+  { key: 'inputCheckStatus', label: '入力チェック' },
   { key: 'inspectionStatus', label: '検査状況' },
   { key: 'authorizationNo', label: '委任状' },
   { key: 'settlementNo', label: '仕切り書' },
@@ -238,7 +240,7 @@ function InspectionSummaryColumnHeader({
         <span>{column.label}</span>
         {sort?.key === column.key && (sort.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
       </button>
-      <TableColumnFilter label={column.label} values={values} selectedValues={selectedValues} onChange={(next) => onFilterChange(column.key, next)} textValue={textValue} onTextChange={(next) => onTextChange(column.key, next)} openRight={column.key === 'inspectionStatus' || column.key === 'authorizationNo'} />
+      <TableColumnFilter label={column.label} values={values} selectedValues={selectedValues} onChange={(next) => onFilterChange(column.key, next)} textValue={textValue} onTextChange={(next) => onTextChange(column.key, next)} openRight={column.key === 'inputCheckStatus' || column.key === 'inspectionStatus' || column.key === 'authorizationNo'} />
     </div>
   </th>
 }
@@ -257,6 +259,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const [registrations, setRegistrations] = useState<InspectionRegistration[]>([])
   const [flexcons, setFlexcons] = useState<FlexconInspection[]>([])
   const [paperBags, setPaperBags] = useState<PaperBagInspection[]>([])
+  const [pendingInputChecks, setPendingInputChecks] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [inspectionOptions, setInspectionOptions] = useState<InspectionOption[]>([])
   const [weights, setWeights] = useState<Record<InspectionWeight['weight_type'], number>>({ branded_rice: DEFAULT_BRANDED_RICE_WEIGHT, feed_rice: DEFAULT_FEED_RICE_WEIGHT })
   const [addGroupForm, setAddGroupForm] = useState<AddGroupForm>(emptyAddGroupForm)
@@ -544,6 +547,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
           inspectedQuantity: records.filter(isInspectionResultComplete).reduce((total, item) => total + quantityFor(item), 0),
           uninspectedQuantity: records.filter((item) => !isInspectionResultComplete(item)).reduce((total, item) => total + quantityFor(item), 0),
           inspectionStatus: records.every(isInspectionResultComplete) ? '完了' : '未完了',
+          inputCheckStatus: records.every(item => item.input_checked) ? '全行確認済み' : '未確認あり',
         }]
       })
     }).sort((left, right) => left.registrationNo - right.registrationNo)
@@ -1045,6 +1049,31 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     <td className={item.brand ? undefined : 'inspection-missing'}>{item.brand ?? ''}</td>
     <td>{'quantity_kg' in item ? `${item.quantity_kg.toLocaleString()}kg` : `${item.bag_count.toLocaleString()}袋`}</td>
   </>
+  const saveInputCheck = async (item: FlexconInspection | PaperBagInspection, checked: boolean) => {
+    setPendingInputChecks(current => new Map(current).set(item.id, checked))
+    try {
+      const isFlexcon = 'quantity_kg' in item
+      const { error } = await supabase.rpc('flexcon_set_inspection_input_check', {
+        p_worker_id: workerId, p_detail_kind: isFlexcon ? 'flexcon' : 'paper', p_detail_id: item.id, p_checked: checked,
+      })
+      if (error) throw error
+      if (isFlexcon) setFlexcons(current => current.map(row => row.id === item.id ? { ...row, input_checked: checked } : row))
+      else setPaperBags(current => current.map(row => row.id === item.id ? { ...row, input_checked: checked } : row))
+    } catch (error) {
+      const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : '通信状態を確認してください。'
+      setNotice({ type: 'error', text: `入力チェックを保存できませんでした。${message}` })
+    } finally {
+      setPendingInputChecks(current => {
+        const next = new Map(current)
+        next.delete(item.id)
+        return next
+      })
+    }
+  }
+  const renderInputCheck = (item: FlexconInspection | PaperBagInspection) => <td className="inspection-input-check-cell">
+    <input type="checkbox" aria-label="入力チェック" checked={pendingInputChecks.get(item.id) ?? Boolean(item.input_checked)} disabled={readOnly || busy || pendingInputChecks.has(item.id)} onChange={event => void saveInputCheck(item, event.target.checked)} />
+  </td>
+
   const renderReadOnlyResultFields = (item: FlexconInspection | PaperBagInspection) => <>
     <td className={[item.moisture === null ? 'inspection-missing' : '', isHighMoisture(item.moisture) ? 'moisture-high' : ''].filter(Boolean).join(' ') || undefined}>{item.moisture === null ? '' : `${item.moisture.toFixed(1)}%`}</td>
     <td className={selectedInspectionGrade(item.grade) ? undefined : 'inspection-missing'}>{selectedInspectionGrade(item.grade)}</td>
@@ -1402,9 +1431,9 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
   const renderFlexconSection = (title: string, items: FlexconInspection[], certificateSectionKind: CertificateKind) => items.length === 0 && (readOnly || !selectedRegistration) ? null : <section className="section-band inspection-detail-section">
     <div className="section-title"><div><h2>{title}</h2><span>{items.length}本</span></div>{!readOnly && <div className="button-row">{items.length > 0 && <span className="certificate-status-key"><span aria-hidden="true" />印刷済み</span>}<button className="secondary-button certificate-create-button" type="button" disabled={!selectedAuthorization || items.length === 0} onClick={() => { if (selectedAuthorization) openCertificateDialog(certificateSectionKind, selectedAuthorization.id, items) }}><FileText size={18} />検査証明書作成</button></div>}</div>
     <div className="inspection-detail-table-wrap"><table className="inspection-detail-table" onKeyDownCapture={navigateInspectionField}>
-      <thead><tr><th>№</th><th>年度</th><th>仕入日</th><th>仕切り書</th><th>検査日</th><th>検査員</th><th>検査場所</th><th>産地</th><th>銘柄</th><th>数量（kg）</th><th>水分</th><th>等級</th><th>理由</th>{!readOnly && <th></th>}</tr></thead>
-      <tbody>{items.map((item) => <tr id={`inspection-record-${item.id}`} className={[(item.certificate_print_count ?? 0) > 0 ? 'certificate-printed-row' : '', !detailDrafts[item.id] && isInspectionResultComplete(item) ? 'inspection-complete-row' : '', selectedRecordTarget?.kind === 'flexcon' && highlightedRecordIds.has(item.id) ? 'inspection-target-row' : ''].filter(Boolean).join(' ') || undefined} title={(item.certificate_print_count ?? 0) > 0 ? `印刷済み（${item.certificate_print_count}回）` : '未印刷'} key={item.id}><td>{item.flexcon_no}</td>{readOnly ? renderReadOnlyMetadataFields(item) : renderInlineMetadataFields('flexcon', item)}{readOnly ? renderReadOnlyProductFields(item) : renderInlineProductFields('flexcon', item)}{readOnly ? renderReadOnlyResultFields(item) : renderInlineResultFields('flexcon', item)}{!readOnly && <td className="inspection-row-actions"><button className="icon-button delete-icon" type="button" title="削除" aria-label={`№${item.flexcon_no}を削除`} onClick={() => void deleteFlexcon(item)}><Trash2 size={17} /></button></td>}</tr>)}
-      {items.length === 0 && <tr><td colSpan={readOnly ? 13 : 14} className="empty-state">登録されていません</td></tr>}
+      <thead><tr><th>№</th><th>年度</th><th>仕入日</th><th>仕切り書</th><th>検査日</th><th>検査員</th><th>検査場所</th><th>産地</th><th>銘柄</th><th>数量（kg）</th><th>水分</th><th>等級</th><th>理由</th><th>入力チェック</th>{!readOnly && <th></th>}</tr></thead>
+      <tbody>{items.map((item) => <tr id={`inspection-record-${item.id}`} className={[(item.certificate_print_count ?? 0) > 0 ? 'certificate-printed-row' : '', !detailDrafts[item.id] && isInspectionResultComplete(item) ? 'inspection-complete-row' : '', selectedRecordTarget?.kind === 'flexcon' && highlightedRecordIds.has(item.id) ? 'inspection-target-row' : ''].filter(Boolean).join(' ') || undefined} title={(item.certificate_print_count ?? 0) > 0 ? `印刷済み（${item.certificate_print_count}回）` : '未印刷'} key={item.id}><td>{item.flexcon_no}</td>{readOnly ? renderReadOnlyMetadataFields(item) : renderInlineMetadataFields('flexcon', item)}{readOnly ? renderReadOnlyProductFields(item) : renderInlineProductFields('flexcon', item)}{readOnly ? renderReadOnlyResultFields(item) : renderInlineResultFields('flexcon', item)}{renderInputCheck(item)}{!readOnly && <td className="inspection-row-actions"><button className="icon-button delete-icon" type="button" title="削除" aria-label={`№${item.flexcon_no}を削除`} onClick={() => void deleteFlexcon(item)}><Trash2 size={17} /></button></td>}</tr>)}
+      {items.length === 0 && <tr><td colSpan={readOnly ? 14 : 15} className="empty-state">登録されていません</td></tr>}
       </tbody>
     </table>{renderDetailAddition(certificateSectionKind)}</div>
   </section>
@@ -1483,6 +1512,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
       {summaryView === 'list' && <div className="inspection-summary-wrap" ref={summaryWrapRef} onScroll={rememberSummaryPosition}><table className="inspection-summary-table">
         <thead><tr>{SUMMARY_COLUMNS.map((column) => <InspectionSummaryColumnHeader key={column.key} column={column} sort={summarySort} values={summaryFilterValues[column.key]} selectedValues={summaryColumnFilters[column.key]} textValue={summaryTextFilters[column.key] ?? ''} onSort={changeSummarySort} onFilterChange={changeSummaryColumnFilter} onTextChange={changeSummaryTextFilter} />)}{!readOnly && <th className="inspection-summary-actions-heading">操作</th>}</tr></thead>
         <tbody>{displayedSummary.map((row, index) => <tr className={index > 0 && displayedSummary[index - 1].registrationId !== row.registrationId ? 'inspection-summary-registration-start' : undefined} key={row.groupKey} tabIndex={0} onClick={() => openSummaryRecord(row)} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) openSummaryRecord(row) }}>
+          <td className="inspection-input-check-cell"><span className={`inspection-completion-status ${row.inputCheckStatus === '全行確認済み' ? 'complete' : 'incomplete'}`}>{row.inputCheckStatus}</span></td>
           <td>{!readOnly && row.inspectionStatus === '未完了' && row.recordKind === 'standard'
             ? <button className="inspection-completion-status incomplete inspection-certificate-action" type="button" title="検査証明書を印刷" aria-label="未完了・検査証明書を印刷" onClick={(event) => {
               event.stopPropagation()
@@ -1502,7 +1532,7 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
 
   return <div className="producer-inspection-page">
     <div className="producer-inspection-heading">
-      <button className="icon-button" type="button" title={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} aria-label={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} onClick={onBack}><ArrowLeft size={21} /></button>
+      <button className="icon-button" type="button" title={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} aria-label={readOnly ? '委任状一覧へ戻る' : '検査記録へ戻る'} disabled={pendingInputChecks.size > 0} onClick={onBack}><ArrowLeft size={21} /></button>
       <div><h1>{selectedAuthorization.full_name}</h1><p>委任状№ {selectedAuthorization.authorization_no}　{[selectedAuthorization.prefecture, selectedAuthorization.municipality].filter(Boolean).join(' ')}{!readOnly && selectedRegistration ? `　登録No. ${selectedRegistration.registration_no}` : ''}　{reportingYear !== null ? displayCropYear(reportingYear).replace(/年産$/, '年度') : reportingPeriod.start || reportingPeriod.end ? '指定期間' : '全期間'}の明細</p></div>
       {readOnly && reportingYear !== null && <div className="producer-inspection-actions">
         {(['inspection_ledger', 'grading_notice'] as const).map(kind => <div className="inspection-document-summary" key={kind}>
@@ -1529,9 +1559,9 @@ export function InspectionRecordManager({ workerId, isAdmin, readOnly, selectedA
     {(selectedPaperBags.length > 0 || (!readOnly && selectedRegistration)) && <section className="section-band inspection-detail-section">
       <div className="section-title"><div><h2>紙袋</h2><span>{selectedPaperBags.reduce((total, item) => total + item.bag_count, 0).toLocaleString()}袋 / {selectedPaperBags.length.toLocaleString()}件</span></div></div>
       <div className="inspection-detail-table-wrap"><table className="inspection-detail-table paper-detail-table" onKeyDownCapture={navigateInspectionField}>
-        <thead><tr><th>年度</th><th>仕入日</th><th>仕切り書</th><th>検査日</th><th>検査員</th><th>検査場所</th><th>産地</th><th>銘柄</th><th>数量（袋）</th><th>総重量</th><th>水分</th><th>等級</th><th>理由</th>{!readOnly && <th></th>}</tr></thead>
-        <tbody>{selectedPaperBags.map((item) => <tr id={`inspection-record-${item.id}`} className={[!detailDrafts[item.id] && isInspectionResultComplete(item) ? 'inspection-complete-row' : '', selectedRecordTarget?.kind === 'paper' && highlightedRecordIds.has(item.id) ? 'inspection-target-row' : ''].filter(Boolean).join(' ') || undefined} key={item.id}>{readOnly ? renderReadOnlyMetadataFields(item) : renderInlineMetadataFields('paper', item)}{readOnly ? renderReadOnlyProductFields(item) : renderInlineProductFields('paper', item)}<td>{(item.bag_count * 30).toLocaleString()}kg</td>{readOnly ? renderReadOnlyResultFields(item) : renderInlineResultFields('paper', item)}{!readOnly && <td className="inspection-row-actions inspection-row-actions-wide"><button className="icon-button" type="button" title="2行に分割" aria-label={`${item.brand ?? ''}の紙袋を2行に分割`} disabled={busy || item.bag_count < 2} onClick={() => beginSplitPaperBags(item)}><TableRowsSplit size={17} /></button><button className="icon-button delete-icon" type="button" title="削除" aria-label={`${item.brand ?? ''}の紙袋を削除`} onClick={() => void deletePaperBags(item)}><Trash2 size={17} /></button></td>}</tr>)}
-        {selectedPaperBags.length === 0 && <tr><td colSpan={readOnly ? 13 : 14} className="empty-state">登録されていません</td></tr>}
+        <thead><tr><th>年度</th><th>仕入日</th><th>仕切り書</th><th>検査日</th><th>検査員</th><th>検査場所</th><th>産地</th><th>銘柄</th><th>数量（袋）</th><th>総重量</th><th>水分</th><th>等級</th><th>理由</th><th>入力チェック</th>{!readOnly && <th></th>}</tr></thead>
+        <tbody>{selectedPaperBags.map((item) => <tr id={`inspection-record-${item.id}`} className={[!detailDrafts[item.id] && isInspectionResultComplete(item) ? 'inspection-complete-row' : '', selectedRecordTarget?.kind === 'paper' && highlightedRecordIds.has(item.id) ? 'inspection-target-row' : ''].filter(Boolean).join(' ') || undefined} key={item.id}>{readOnly ? renderReadOnlyMetadataFields(item) : renderInlineMetadataFields('paper', item)}{readOnly ? renderReadOnlyProductFields(item) : renderInlineProductFields('paper', item)}<td>{(item.bag_count * 30).toLocaleString()}kg</td>{readOnly ? renderReadOnlyResultFields(item) : renderInlineResultFields('paper', item)}{renderInputCheck(item)}{!readOnly && <td className="inspection-row-actions inspection-row-actions-wide"><button className="icon-button" type="button" title="2行に分割" aria-label={`${item.brand ?? ''}の紙袋を2行に分割`} disabled={busy || item.bag_count < 2} onClick={() => beginSplitPaperBags(item)}><TableRowsSplit size={17} /></button><button className="icon-button delete-icon" type="button" title="削除" aria-label={`${item.brand ?? ''}の紙袋を削除`} onClick={() => void deletePaperBags(item)}><Trash2 size={17} /></button></td>}</tr>)}
+        {selectedPaperBags.length === 0 && <tr><td colSpan={readOnly ? 14 : 15} className="empty-state">登録されていません</td></tr>}
         </tbody>
       </table>{renderDetailAddition('paper')}</div>
     </section>}
