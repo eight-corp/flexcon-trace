@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Minus, Plus, Send, Trash2, UserRound, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { loadAllRows } from '../lib/loadAllRows'
 import { JapaneseDateTimeInput } from './JapaneseDateInput'
 import { formatPrefectureName } from '../lib/prefecture'
 import { selectedInspectionGrade } from '../lib/inspectionGrade'
@@ -152,7 +153,7 @@ export function ShipmentScanner({ workerId, workerName, onRegistered }: Props) {
       supabase.from('flexcon_inspection_options').select('*').eq('option_type', 'warehouse').order('sort_order').order('name'),
       supabase.from('flexcon_transport_profiles').select('*').eq('active', true).order('company_name'),
       supabase.from('flexcon_authorizations').select('id, authorization_no, full_name, prefecture'),
-      supabase.from('flexcon_inspection_flexcons').select('*'),
+      loadAllRows((from, to) => supabase.from('flexcon_inspection_flexcons').select('id,authorization_id,record_kind,lot_number,brand,grade,fiscal_year').order('id').range(from, to)),
       supabase.from('flexcon_mixed_flexcons').select('mixed_no, lot_number, origin_prefecture, brand, grade, flexcon_mixed_flexcon_members(sort_order, flexcon_authorizations(full_name))'),
     ]).then(([destinationResult, warehouseResult, transportResult, authorizationResult, flexconResult, mixedResult]) => {
       if (destinationResult.error) setNotice({ type: 'error', text: '納品先を取得できません。SupabaseのSQL設定を確認してください。' })
@@ -186,7 +187,7 @@ export function ShipmentScanner({ workerId, workerName, onRegistered }: Props) {
             grade: selectedInspectionGrade(flexcon.grade),
           }
           details[flexcon.lot_number] = detail
-          if (/^\d{11}$/.test(flexcon.lot_number)) {
+          if (flexcon.fiscal_year < 9 && /^\d{11}$/.test(flexcon.lot_number)) {
             const sevenDigitLot = flexcon.lot_number.slice(4)
             details[sevenDigitLot] = detail
             if (sevenDigitLot.startsWith('0')) details[sevenDigitLot.slice(1)] = detail

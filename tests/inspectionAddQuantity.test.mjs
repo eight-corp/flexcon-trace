@@ -79,6 +79,16 @@ test('inspection additions preserve explicit per-flexcon quantities and Undo', a
         assert.equal(roles.allowed, false)
       }
     })
+    await t.test('annual numbering restarts for the same producer and preserves legacy lots', async () => {
+      const getLots = async year => (await db.query('select flexcon_no,lot_number from flexcon_inspection_flexcons where authorization_id=$1 and fiscal_year=$2 order by flexcon_no', [producer, year])).rows
+      const legacy = await getLots(8)
+      await call('flexcon_add_inspection_group_with_warehouse', { ...group, p_fiscal_year: 9 })
+      await call('flexcon_append_inspection_registration', { ...append(), p_fiscal_year: 9, p_flexcon_count: 1, p_bulk_quantity_kg: 0 })
+      await call('flexcon_add_inspection_group_with_warehouse', { ...group, p_fiscal_year: 10 })
+      assert.deepEqual((await getLots(9)).map(row => row.lot_number), ['20270900001', '20270900002', '20270900003', '20270900004'])
+      assert.deepEqual((await getLots(10)).map(row => row.lot_number), ['20280900001', '20280900002', '20280900003'])
+      assert.deepEqual(await getLots(8), legacy)
+    })
     await t.test('repeated migration changes no business data and retains Undo wrappers', async () => {
       const before = await snapshot()
       await db.exec(undoDeploymentSql(fs.readFileSync('supabase/migrations/202610230001_inspection_add_quantity.sql', 'utf8')))

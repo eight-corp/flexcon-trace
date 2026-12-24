@@ -84,6 +84,7 @@ try {
       for (const [index, checked, expected] of [[0, true, '未確認あり'], [1, true, '全行確認済み'], [0, false, '未確認あり'], [1, false, '未確認あり']]) {
         await standardGroup.click()
         const checks = page.locator('.inspection-target-row').getByRole('checkbox', { name: '入力チェック' })
+        assert.equal(await page.locator('.inspection-target-row td:first-child input[type=checkbox]').count(), 2)
         await checks.nth(index).setChecked(checked)
         await page.waitForFunction(i => !document.querySelectorAll('.inspection-target-row input[type=checkbox]')[i]?.disabled, index)
         assert.equal(await checks.nth(index).isChecked(), checked)
