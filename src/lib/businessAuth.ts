@@ -11,7 +11,15 @@ type BusinessSession = {
   error?: string
   workerId: string
   workerName: string
+  loginMigrationRequired?: boolean
+  loginInvitationReady?: boolean
   permissions: Record<string, Worker['role']>
+}
+
+function showMigrationReminder(session: BusinessSession): void {
+  if (session.loginMigrationRequired !== true) return
+  const url = new URL('shared/business-migration-reminder.js?v=1', MANAGEMENT_MENU_URL).href
+  void import(/* @vite-ignore */ url).then(module => module.showLoginMigrationReminder(session)).catch(() => {})
 }
 
 class InvalidBusinessSessionError extends Error {}
@@ -68,6 +76,7 @@ export async function restoreBusinessSession(appId: 'rice_shipping' | 'purchase_
     const session = await rpc<BusinessSession>('business_session')
     const role = session.permissions?.[appId]
     if (!role) return null
+    showMigrationReminder(session)
     return {
       worker_id: session.workerId,
       worker_name: session.workerName,
@@ -90,7 +99,7 @@ export function maintainBusinessSession(): () => void {
   const renew = async () => {
     if (pending || document.visibilityState !== 'visible' || !getToken()) return
     pending = true
-    try { await rpc<BusinessSession>('business_session') } catch {
+    try { showMigrationReminder(await rpc<BusinessSession>('business_session')) } catch {
       // Keep the current form mounted, including during a network interruption.
     } finally { pending = false }
   }
